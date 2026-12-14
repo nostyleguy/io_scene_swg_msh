@@ -1934,6 +1934,9 @@ class SWGMesh(object):
 		if vertex_buffer_format.hasPosition(flags):
 			v.pos =  Vector(iff.read_vector3())
 
+		if vertex_buffer_format.isTransformed(flags):
+			iff.read_float() # rhw unused
+
 		if vertex_buffer_format.hasNormal(flags):
 			v.normal =  Vector(iff.read_vector3())
 
@@ -2124,6 +2127,11 @@ class SWGMesh(object):
 				iff.exitChunk("INFO")
 
 				iff.enterChunk("DATA")
+				data_len = iff.stack[iff.stack_depth].length
+				adjusted_flags = vertex_buffer_format.reconcileFlagsForDataLength(bit_flag, num_verts, data_len)
+				if adjusted_flags != bit_flag:
+					print(f"Warning: {self.filename} SPS {sps_no} VTXA DATA length ({data_len}) does not match flags 0x{bit_flag & 0xFFFFFFFF:08x} for {num_verts} verts (expected {vertex_buffer_format.getVertexSize(bit_flag)} bytes/vert, got {data_len / num_verts:g}). Adjusted flags to 0x{adjusted_flags & 0xFFFFFFFF:08x}.")
+					bit_flag = adjusted_flags
 				for i in range(0, num_verts):
 					verts[i] = self.read_vertex(bit_flag, iff)
 
@@ -2771,6 +2779,7 @@ class SWGMgn(object):
 				elif prim_type == "ITL ":
 					num_tris = iff.read_uint32()
 					for n in range(0, num_tris):
+						global_tri_index += 1
 						p1 = iff.read_int32()
 						p2 = iff.read_int32()
 						p3 = iff.read_int32()

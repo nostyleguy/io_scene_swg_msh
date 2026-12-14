@@ -169,3 +169,86 @@ def setTextureCoordinateSetDimension(flags, textureCoordinateSet, dimension):
     shift = (TextureCoordinateSetDimensionBaseShift + (textureCoordinateSet * TextureCoordinateSetDimensionPerSetShift))
     flags = (flags & ~((TextureCoordinateSetDimensionMask) << shift)) | ((dimension - TextureCoordinateSetDimensionAdjustment) << shift)
     return flags
+
+def getBaseVertexSize(flags):
+    size = 0
+    if hasPosition(flags):
+        size += 12
+    if isTransformed(flags):
+        size += 4
+    if hasNormal(flags):
+        size += 12
+    if hasPointSize(flags):
+        size += 4
+    if hasColor0(flags):
+        size += 4
+    if hasColor1(flags):
+        size += 4
+    return size
+
+def getVertexSize(flags):
+    size = getBaseVertexSize(flags)
+    num_uv_sets = getNumberOfTextureCoordinateSets(flags)
+    for i in range(num_uv_sets):
+        size += 4 * getTextureCoordinateSetDimension(flags, i)
+    return size
+
+def _applyTextureCoordinateDimensions(flags, dims):
+    # Clear all 8 dimension slots (bits 12..27) and set new count + dimensions
+    dim_mask = ((1 << (8 * TextureCoordinateSetDimensionPerSetShift)) - 1) << TextureCoordinateSetDimensionBaseShift
+    new_flags = flags & ~dim_mask
+    new_flags = setNumberOfTextureCoordinateSets(new_flags, len(dims))
+    for i, dim in enumerate(dims):
+        new_flags = setTextureCoordinateSetDimension(new_flags, i, dim)
+    return new_flags
+
+def reconcileFlagsForDataLength(flags, num_verts, data_length):
+    if num_verts <= 0:
+        return flags
+
+    expected_stride = getVertexSize(flags)
+    if expected_stride * num_verts == data_length:
+        return flags
+
+    if data_length % num_verts != 0:
+        return flags
+
+    actual_stride = data_length // num_verts
+    base_stride = getBaseVertexSize(flags)
+    uv_bytes_available = actual_stride - base_stride
+    if uv_bytes_available < 0:
+        return flags
+
+    declared_uvs = getNumberOfTextureCoordinateSets(flags)
+    dims = [getTextureCoordinateSetDimension(flags, i) for i in range(declared_uvs)]
+    matched_dims = None
+
+    if uv_bytes_available == 0:
+        matched_dims = []
+    else:
+        acc = 0
+        for i, d in enumerate(dims):
+            acc += d * 4
+            if acc == uv_bytes_available:
+                matched_dims = dims[:i + 1]
+                break
+
+    if matched_dims is None and declared_uvs > 0 and dims[-1] == 4 and uv_bytes_available >= 16:
+        target = uv_bytes_available - 16
+        if target == 0:
+            matched_dims = [4]
+        else:
+            acc = 0
+            for i, d in enumerate(dims[:-1]):
+                acc += d * 4
+                if acc == target:
+                    matched_dims = dims[:i + 1] + [4]
+                    break
+
+    if matched_dims is None and (uv_bytes_available % 8 == 0) and (uv_bytes_available // 8 <= 8):
+        matched_dims = [2] * (uv_bytes_available // 8)
+
+    if matched_dims is None:
+        return flags
+
+    return _applyTextureCoordinateDimensions(flags, matched_dims)

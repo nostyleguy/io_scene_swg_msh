@@ -51,6 +51,21 @@ def load_shared_image(path, root, convert_to_png = False):
 			image = img
 			print(f"Found image: shortname at {abs_path}. Already is: {img.name}. Has data? {img.has_data}")
 			break
+
+	if image != None and not image.has_data:
+		if convert_to_png:
+			temp = load_image(abs_path, ".")
+			temp.file_format = "PNG"
+			temp.save_render(out_path)
+			bpy.data.images.remove(temp)
+
+		image.source = 'FILE'
+		image.filepath = out_path
+		image.reload()
+		image.alpha_mode = "CHANNEL_PACKED"
+		if not image.has_data:
+			bpy.data.images.remove(image)
+			image = None
 	
 	if image == None:
 		if convert_to_png:
@@ -687,8 +702,9 @@ def create_extent_for_obj(obj):
 		converted_scale = Vector(convert_scale(obj.scale))   
 		radius = converted_scale[0]
 		height = converted_scale[1]
-		base = converted_location - Vector([0, height/2, 0])	 
-		be = extents.CylinderExtent(base, radius, height)
+		#base = converted_location - Vector([0, height/2, 0])
+		base = converted_location - Vector([0, height, 0])	 
+		be = extents.CylinderExtent(base, radius,  height * 2.0)
 		return be
 
 	elif obj.type == 'MESH':

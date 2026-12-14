@@ -23,7 +23,7 @@
 bl_info = {
 	"name": "NSG SWG Tools",
 	"author": "Nick 'NoStyleGuy' Rafalski, Alec 'Elour' Harley, Tim 'RhapsodyInGeek' Maccabe, Rory 'Geit' King, and Vera 'sinewavey' Lux",
-	"version": (3, 1, 6),
+	"version": (3, 1, 7),
 	"blender": (2, 81, 6),
 	"location": "File > Import-Export",
 	"description": "Import-Export SWG .msh, .mgn, .lod and .pob",
@@ -956,30 +956,53 @@ def dump(obj, text):
 class SWG_Load_Materials_Operator(bpy.types.Operator):
 	bl_idname = "object.swg_load_materials"
 	bl_label = "Find and load materials"
-	bl_description = '''Attempts to locate SWG shaders that match material names and set their properties automatically. 
-NOTE: If this option is disabled, you need to set the "SWG Client Extract Dir" property in the add-on preferences, and have 1 object selected'''
+	bl_description = '''Attempts to locate SWG shaders that match material names on all meshes in the active collection (recursively) and set their properties automatically. 
+NOTE: If this option is disabled, you need to set the "SWG Client Extract Dir" property in the add-on preferences, and have a collection active'''
 	
 	@classmethod
 	def poll(cls, context):
-		return context.active_object != None and (context.preferences.addons[__package__].preferences.swg_root != "")
+		collection = context.view_layer.active_layer_collection.collection if context.view_layer.active_layer_collection else None
+		return (collection != None or context.active_object != None) and (context.preferences.addons[__package__].preferences.swg_root != "")
 
-	def invoke(self, context, event):
+	def execute(self, context):
 		swg_root = context.preferences.addons[__package__].preferences.swg_root
 		tex_to_png = context.preferences.addons[__package__].preferences.convert_tex_to_png
-		print(f"invoke with: {context.active_object.name}")	 
-		for slot in context.active_object.material_slots:
-			mat = slot.material	
-			print(f"Looking for material: {mat.name}")
-			path=f'shader/{mat.name}.sht'		
-			real_shader_path = support.find_file(path, swg_root)
-			if real_shader_path:
-				print(f'..found it...')
-				shader = swg_types.SWGShader(real_shader_path, swg_root)
-				support.configure_material_from_swg_shader(mat,shader, swg_root, tex_to_png)
-			else:
-				print(f"WARNING: Couldn't locate real shader path for: {path}")
+		collection = context.view_layer.active_layer_collection.collection if context.view_layer.active_layer_collection else None
+
+		if collection != None:
+			print(f"Loading materials recursively for collection: {collection.name}")
+			target_objects = collection.all_objects
+		elif context.active_object != None:
+			print(f"Loading materials for active object: {context.active_object.name}")
+			target_objects = [context.active_object]
+		else:
+			return {'CANCELLED'}
+
+		processed_materials = set()
+		for obj in target_objects:
+			if obj.type != 'MESH' or len(obj.material_slots) == 0:
+				continue
+
+			for slot in obj.material_slots:
+				mat = slot.material
+				if mat == None or mat in processed_materials:
+					continue
+				processed_materials.add(mat)
+
+				print(f"[{obj.name}] Looking for material: {mat.name}")
+				path = f'shader/{mat.name}.sht'
+				real_shader_path = support.find_file(path, swg_root)
+				if real_shader_path:
+					print(f'..found it...')
+					shader = swg_types.SWGShader(real_shader_path, swg_root)
+					support.configure_material_from_swg_shader(mat, shader, swg_root, tex_to_png)
+				else:
+					print(f"WARNING: Couldn't locate real shader path for: {path}")
 
 		return {'FINISHED'}
+
+	def invoke(self, context, event):
+		return self.execute(context)
 
 class SWG_Add_Material_Operator(bpy.types.Operator):
 	bl_idname = "object.swg_add_material"
@@ -1633,6 +1656,53 @@ class SWG_Write_POB_Interior_Buildout(bpy.types.Operator):
 		context.window_manager.clipboard = support.create_interior_buildout(collection)
 		return {'FINISHED'}
 
+class SWG_Colliders_Broadphase(bpy.types.Operator):
+	bl_idname = "object.swg_colliders_broadphase"
+	bl_label = "Make selected colliders broadphase"
+	bl_description = "Adds the 'broadphase' Custom Property to all meshes and empties in the selection, with value of 1"
+
+	@classmethod
+	def poll(cls, context):
+		return any(obj.type in ('MESH', 'EMPTY') for obj in context.selected_objects)
+
+	def execute(self, context):
+		for obj in context.selected_objects:
+			if obj.type in ('MESH', 'EMPTY'):
+				obj['broadphase'] = 1
+
+		return {'FINISHED'}
+
+	def draw(self, context):
+		pass
+
+class SWG_Colliders_Remove_Broadphase(bpy.types.Operator):
+	bl_idname = "object.swg_colliders_remove_broadphase"
+	bl_label = "Remove broadphase from selected colliders"
+	bl_description = "Removes the 'broadphase' Custom Property from all meshes and empties in the selection"
+
+	@classmethod
+	def poll(cls, context):
+		return any(obj.type in ('MESH', 'EMPTY') for obj in context.selected_objects)
+
+	def execute(self, context):
+		for obj in context.selected_objects:
+			if obj.type in ('MESH', 'EMPTY') and 'broadphase' in obj:
+				del obj['broadphase']
+
+		return {'FINISHED'}
+
+	def draw(self, context):
+		pass
+
+class SWGCollisionMenu(bpy.types.Menu):
+	bl_label = "Collision"
+	bl_idname = "VIEW3D_MT_SWG_collision_menu"
+
+	def draw(self, context):
+		layout = self.layout
+		layout.operator(SWG_Colliders_Broadphase.bl_idname, text=SWG_Colliders_Broadphase.bl_label)
+		layout.operator(SWG_Colliders_Remove_Broadphase.bl_idname, text=SWG_Colliders_Remove_Broadphase.bl_label)
+
 class SWGMaterialsMenu(bpy.types.Menu):
 	bl_label = "Materials"
 	bl_idname = "VIEW3D_MT_SWG_materials_menu"
@@ -1702,6 +1772,7 @@ class SWGMenu(bpy.types.Menu):
 	def draw(self, context):
 		layout = self.layout
 		layout.menu(SWGMaterialsMenu.bl_idname)
+		layout.menu(SWGCollisionMenu.bl_idname)
 		layout.menu(SWGMgnMenu.bl_idname)
 		layout.menu(SWGMshMenu.bl_idname)
 		layout.menu(SWGLodMenu.bl_idname)
@@ -1759,6 +1830,9 @@ classes = (
 	SWG_Create_POB_Light,
 	SWG_Initialize_POB_Interior_Object_Properties,
 	SWG_Write_POB_Interior_Buildout,
+	SWG_Colliders_Broadphase,
+	SWG_Colliders_Remove_Broadphase,
+	SWGCollisionMenu,
 	SWGMaterialsMenu,
 	SWGMgnMenu,
 	SWGMshMenu,
