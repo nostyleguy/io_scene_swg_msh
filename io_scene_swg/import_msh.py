@@ -135,6 +135,7 @@ def import_msh(context,
 		total_raw_verts += len(sps.verts)
 		sps_converted_pos = [support.convert_vector3(vert.pos) for vert in sps.verts]
 		if not remove_duplicate_verts:
+			highest_vert_ind = len(verts)
 			verts.extend(sps_converted_pos)
 
 		for tri in sps.tris:
