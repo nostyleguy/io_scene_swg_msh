@@ -2462,6 +2462,12 @@ class SWGMgn(object):
 	def compute_fully_occluded_zone_combination(self):
 		result=set()
 		if self.occlusion_zones and len(self.occlusion_zones) > 0:
+			total_tris = sum(len(prim) // 3 for psdt in self.psdts for prim in psdt.prims)
+			assigned_tris = set()
+			for occ in self.occlusion_zones:
+				assigned_tris.update(occ[1])
+			if total_tris > 0 and len(assigned_tris) < total_tris:
+				return result
 			for occ in self.occlusion_zones:
 				if len(occ[1]) == 0:
 					continue
@@ -2768,7 +2774,8 @@ class SWGMgn(object):
 					#for n in range(0, num_tris):
 					while not iff.atEndOfForm():
 						occ = iff.read_int16()
-						self.occlusion_zones[occ][1].append(global_tri_index)
+						if occ >= 0: # -1 means no zone
+							self.occlusion_zones[occ][1].append(global_tri_index)
 						global_tri_index += 1
 						p1 = iff.read_int32()
 						p2 = iff.read_int32()
@@ -2952,6 +2959,12 @@ class SWGMgn(object):
 					iff.insert_int16(occ[1])
 			iff.exitChunk("ZTO ")
 
+		tri_to_occ = {}
+		if self.occlusion_zones:
+			for i, occ in enumerate(self.occlusion_zones):
+				for tri_idx in occ[1]:
+					tri_to_occ[tri_idx] = i
+
 		global_tri_index=0
 		for psdt in self.psdts:
 			iff.insertForm("PSDT")
@@ -2998,31 +3011,28 @@ class SWGMgn(object):
 			iff.insert_uint32(len(psdt.prims))
 			iff.exitChunk("INFO")
 
-			if self.occlusion_zones:
-				for prim in psdt.prims:
+			for prim in psdt.prims:
+				num_tris = len(prim) // 3
+				start_tri = global_tri_index // 3
+				has_any_occ = bool(tri_to_occ) and any((start_tri + t) in tri_to_occ for t in range(num_tris))
+				if has_any_occ:
 					iff.insertChunk("OITL")
-					iff.insert_uint32(len(prim) // 3)
+					iff.insert_uint32(num_tris)
 					for value in prim:
 						if global_tri_index % 3 == 0:
-							found=False
-							for i, occ in enumerate(self.occlusion_zones):
-								if (global_tri_index // 3) in occ[1]:
-									iff.insert_int16(i)
-									found=True
-									break
-							if not found:
-								#print(f"WARNING: Tri: {global_tri_index // 3} Not in any Face Map (occlusion zone). Assuming 0!")
-								tris_with_no_facemap.append(global_tri_index)
-								iff.insert_int16(0)
+							occ_idx = tri_to_occ.get(global_tri_index // 3, -1)
+							if occ_idx < 0:
+								tris_with_no_facemap.append(global_tri_index // 3)
+							iff.insert_int16(occ_idx)
 						iff.insert_uint32(value)
 						global_tri_index += 1
 					iff.exitChunk("OITL")
-			else:
-				for prim in psdt.prims:
+				else:
 					iff.insertChunk("ITL ")
-					iff.insert_uint32(len(prim) // 3)
+					iff.insert_uint32(num_tris)
 					for value in prim:
 						iff.insert_uint32(value)
+						global_tri_index += 1
 					iff.exitChunk("ITL ")
 			iff.exitForm("PRIM")
 			
@@ -3034,5 +3044,5 @@ class SWGMgn(object):
 			iff.exitForm()
 
 		if self.occlusion_zones and len(tris_with_no_facemap) > 0:
-			print(f"WARNING: Tris without assigned occlusion zone: {str(len(tris_with_no_facemap))}")
+			print(f"Note: {len(tris_with_no_facemap)} OITL tris had no assigned Face Map (written as zone -1 / never occlude)")
 		iff.write(self.filename)

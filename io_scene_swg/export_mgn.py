@@ -243,14 +243,16 @@ def export_mgn(filepath, extract_dir, obj, do_tangents = True):
             mgn.occlusion_zones.append([face_map.name, []])
 
         print(f"Occlusion Zones: {str(mgn.occlusion_zones)}")
-        mesh_face_maps = obj.data.face_maps.active.data
-
-        for i, mesh_face_map in enumerate(mesh_face_maps):
-            n=face_maps[mesh_face_map.value].index     
-            zone_name=face_map_names_by_index[n]
-            converted_index=blender_tri_index_to_my_tri_index[i]       
-            mgn.occlusion_zones[n][1].append(converted_index)
-            #print(f"faces[{i}]: My Index: {converted_index} Name: {zone_name} Value {mesh_face_map.value} Blender Index: {n}")
+        active_face_map = bm.face_maps.active if bm.face_maps.active else obj.data.face_maps.active
+        if active_face_map is not None:
+            for i, mesh_face_map in enumerate(active_face_map.data):
+                if mesh_face_map.value < 0:
+                    continue
+                n=face_maps[mesh_face_map.value].index     
+                zone_name=face_map_names_by_index[n]
+                converted_index=blender_tri_index_to_my_tri_index[i]       
+                mgn.occlusion_zones[n][1].append(converted_index)
+                #print(f"faces[{i}]: My Index: {converted_index} Name: {zone_name} Value {mesh_face_map.value} Blender Index: {n}")
     else:
         print(f"No Face maps on model!")
 
