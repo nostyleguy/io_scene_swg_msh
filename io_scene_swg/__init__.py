@@ -20,24 +20,13 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-bl_info = {
-	"name": "NSG SWG Tools",
-	"author": "Nick 'NoStyleGuy' Rafalski, Alec 'Elour' Harley, Tim 'RhapsodyInGeek' Maccabe, Rory 'Geit' King, and Vera 'sinewavey' Lux",
-	"version": (3, 2, 0),
-	"blender": (2, 81, 6),
-	"location": "File > Import-Export",
-	"description": "Import-Export SWG .msh, .mgn, .lod, .cmp and .pob",
-	"warning": "NOT Compatible with Blender 4.x yet! Features that use Face Maps (MGN occlusion, floor fallthroughs) will fail!",
-	"doc_url": "None",
-	"support": 'COMMUNITY',
-	"category": "Import-Export",
-}
-
 if "bpy" in locals():
 	import importlib
 	importlib.reload(support)
 	importlib.reload(extents)
 	importlib.reload(swg_types)
+	importlib.reload(face_zones)
+	importlib.reload(debug_flr)
 	importlib.reload(nsg_iff)
 	importlib.reload(vertex_buffer_format)
 	importlib.reload(vector3D)
@@ -62,6 +51,7 @@ else:
 	from . import support
 	from . import extents
 	from . import swg_types
+	from . import face_zones
 	from . import debug_flr
 	from . import nsg_iff
 	from . import vertex_buffer_format
@@ -96,8 +86,6 @@ from bpy.props import (
 from bpy_extras.io_utils import (
 		ImportHelper,
 		ExportHelper,
-		orientation_helper,
-		path_reference_mode,
 		axis_conversion,
 		)
 
@@ -131,7 +119,7 @@ def import_swg_file(context, file):
 class SWGPreferences(AddonPreferences):
 	# this must match the add-on name, use '__package__'
 	# when defining this in a submodule of a python package.
-	bl_idname = __name__
+	bl_idname = __package__
 
 	swg_root: StringProperty(
 		name="SWG Client Extract Dir (should contain dirs like 'appearance', 'shader', 'texture', etc.",
@@ -158,14 +146,54 @@ class OBJECT_OT_addon_prefs_swg(Operator):
 
 	def execute(self, context):
 		preferences = context.preferences
-		addon_prefs = preferences.addons[__name__].preferences
+		addon_prefs = preferences.addons[__package__].preferences
 
-		info = f"Name: {__name__} Path: {addon_prefs.swg_root}"
+		info = f"Name: {__package__} Path: {addon_prefs.swg_root}"
 
 		self.report({'INFO'}, info)
 		print(info)
 
 		return {'FINISHED'}
+
+EXPORT_OBJECT_NAME_PLACEHOLDER = "THE BLENDER OBJECT NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
+EXPORT_COLLECTION_NAME_PLACEHOLDER = "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
+
+def _resolve_swg_subdir(context, *subdirs):
+	"""Return the deepest existing directory under swg_root for *subdirs (falling back to swg_root), or ''."""
+	swg_root = context.preferences.addons[__package__].preferences.swg_root
+	if not swg_root:
+		return ""
+	root = os.path.normpath(bpy.path.abspath(swg_root))
+	if not os.path.isdir(root):
+		return ""
+	for i in range(len(subdirs), -1, -1):
+		candidate = os.path.join(root, *subdirs[:i]) if i > 0 else root
+		if os.path.isdir(candidate):
+			return candidate
+	return ""
+
+def _set_initial_filepath(operator, context, *subdirs, filename="", fallback_to_blend_dir=False):
+	"""Initialize operator.filepath to the SWG subfolder (plus optional filename) before fileselect_add.
+
+	When swg_root is configured, always opens to the corresponding subfolder under swg_root.
+	When swg_root is not configured, preserves the last directory used by the operator in this session,
+	falling back to the .blend file's directory (if requested and saved) or Blender's default directory.
+	"""
+	target_dir = _resolve_swg_subdir(context, *subdirs)
+	if not target_dir:
+		existing_dir = os.path.dirname(operator.filepath) if operator.filepath else ""
+		if existing_dir and os.path.isdir(existing_dir):
+			target_dir = existing_dir
+		elif fallback_to_blend_dir and context.blend_data.filepath:
+			target_dir = os.path.dirname(context.blend_data.filepath)
+
+	if target_dir:
+		if filename:
+			operator.filepath = os.path.join(target_dir, filename)
+		else:
+			operator.filepath = target_dir if target_dir.endswith(os.sep) else target_dir + os.sep
+	elif filename:
+		operator.filepath = filename
 
 class ImportMSH(bpy.types.Operator, ImportHelper):
 	"""Load a SWG Msh File"""
@@ -215,6 +243,11 @@ class ImportMSH(bpy.types.Operator, ImportHelper):
 		
 		return {'FINISHED'}
 
+	def invoke(self, context, _event):
+		_set_initial_filepath(self, context, "appearance", "mesh")
+		context.window_manager.fileselect_add(self)
+		return {'RUNNING_MODAL'}
+
 	def draw(self, context):
 		pass
 
@@ -261,16 +294,14 @@ class ExportMSH(bpy.types.Operator, ExportHelper):
 			)
 
 	def invoke(self, context, _event):
-		import os
-		if not self.filepath:
-			blend_filepath = context.blend_data.filepath
-			if not blend_filepath:
-				blend_filepath = "THE BLENDER OBJECT NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-			else:
-				blend_filepath = os.path.splitext(blend_filepath)[0]
-
-			self.filepath = blend_filepath + self.filename_ext
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"mesh",
+			filename=EXPORT_OBJECT_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -326,7 +357,6 @@ class MGN_PT_import_option(bpy.types.Panel):
 		layout.prop(operator, "axis_forward")
 		layout.prop(operator, "axis_up")
 
-@orientation_helper(axis_forward='Z', axis_up='Y')
 class ImportMGN(bpy.types.Operator, ImportHelper):
 	"""Load a SWG MGN File"""
 	bl_idname = "import_scene.mgn"
@@ -337,6 +367,30 @@ class ImportMGN(bpy.types.Operator, ImportHelper):
 	filter_glob: StringProperty(
 				default="*.mgn",
 				options={'HIDDEN'},
+		)
+	axis_forward: EnumProperty(
+			name="Forward",
+			items=(
+				('X', "X Forward", ""),
+				('Y', "Y Forward", ""),
+				('Z', "Z Forward", ""),
+				('-X', "-X Forward", ""),
+				('-Y', "-Y Forward", ""),
+				('-Z', "-Z Forward", ""),
+			),
+			default='Z',
+		)
+	axis_up: EnumProperty(
+			name="Up",
+			items=(
+				('X', "X Up", ""),
+				('Y', "Y Up", ""),
+				('Z', "Z Up", ""),
+				('-X', "-X Up", ""),
+				('-Y', "-Y Up", ""),
+				('-Z', "-Z Up", ""),
+			),
+			default='Y',
 		)
 
 	def execute(self, context):
@@ -358,6 +412,11 @@ class ImportMGN(bpy.types.Operator, ImportHelper):
 		
 		return {'FINISHED'}
 
+	def invoke(self, context, _event):
+		_set_initial_filepath(self, context, "appearance", "mesh")
+		context.window_manager.fileselect_add(self)
+		return {'RUNNING_MODAL'}
+
 	def draw(self, context):
 		pass
 
@@ -374,16 +433,14 @@ class ExportMGN(bpy.types.Operator, ExportHelper):
 	do_tangents : BoolProperty(name='DOT3', description="Include DOT3 tangent vectors.", default=True)
 	
 	def invoke(self, context, _event):
-		import os
-		if not self.filepath:
-			blend_filepath = context.blend_data.filepath
-			if not blend_filepath:
-				blend_filepath = "THE BLENDER OBJECT NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-			else:
-				blend_filepath = os.path.splitext(blend_filepath)[0]
-
-			self.filepath = blend_filepath + self.filename_ext
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"mesh",
+			filename=EXPORT_OBJECT_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -464,9 +521,7 @@ class ImportLOD(bpy.types.Operator, ImportHelper):
 		return {'FINISHED'}
 
 	def invoke(self, context, _event):
-		
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/lod/"
+		_set_initial_filepath(self, context, "appearance", "lod")
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -524,12 +579,14 @@ class ExportLOD(bpy.types.Operator, ExportHelper):
 			)
 
 	def invoke(self, context, _event):
-		
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/lod/"
-
-		self.filepath += "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"lod",
+			filename=EXPORT_COLLECTION_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -608,8 +665,7 @@ class ImportCMP(bpy.types.Operator, ImportHelper):
 		return {'FINISHED'}
 
 	def invoke(self, context, _event):
-		if context.preferences.addons[__package__].preferences.swg_root != "":
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root + "/appearance/component/"
+		_set_initial_filepath(self, context, "appearance", "component")
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -665,11 +721,14 @@ class ExportCMP(bpy.types.Operator, ExportHelper):
 			)
 
 	def invoke(self, context, _event):
-		if context.preferences.addons[__package__].preferences.swg_root != "":
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root + "/appearance/component/"
-
-		self.filepath += "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"component",
+			filename=EXPORT_COLLECTION_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -724,12 +783,14 @@ class ExportLMG(bpy.types.Operator, ExportHelper):
 	do_tangents : BoolProperty(name='DOT3', description="Include DOT3 tangent vectors.", default=True)
 
 	def invoke(self, context, _event):
-		
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/mesh/"
-
-		self.filepath += "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"mesh",
+			filename=EXPORT_COLLECTION_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -750,7 +811,7 @@ class LMG_PT_export_option(bpy.types.Panel):
 	def poll(cls, context):
 		sfile = context.space_data
 		operator = sfile.active_operator
-		return operator.bl_idname == "EXPORT_SCENE_OT_lod"
+		return operator.bl_idname == "EXPORT_SCENE_OT_lmg"
 
 	def draw(self, context):
 		layout = self.layout
@@ -801,10 +862,15 @@ class ImportPOB(bpy.types.Operator, ImportHelper):
 			print(f'IMPORTING: {self.filepath} {filepath}')	
 			result = import_pob.load_new(context, filepath, **keywords)
 			if 'ERROR' in result:
-				self.report({'ERROR'}, 'Something went wrong importing LOD')
+				self.report({'ERROR'}, 'Something went wrong importing POB')
 				return {'CANCELLED'}
 		
 		return {'FINISHED'}
+
+	def invoke(self, context, _event):
+		_set_initial_filepath(self, context, "appearance")
+		context.window_manager.fileselect_add(self)
+		return {'RUNNING_MODAL'}
 
 	def draw(self, context):
 		pass
@@ -837,7 +903,7 @@ class ExportPOB(bpy.types.Operator, ExportHelper):
 
 	bl_idname = "export_scene.pob"
 	bl_label = 'Export Pob'
-	bl_description = "Export SWG Pob. Note, the filename you give won't be used, but the directory will. The final .pob filename will be whatever the name of the Blender object is"
+	bl_description = "Export SWG Pob. Note, the filename you give won't be used, but the directory will. The final .pob filename will be whatever the name of the Blender collection is"
 	bl_options = {'PRESET'}
 
 	filename_ext = ".pob"
@@ -865,16 +931,13 @@ class ExportPOB(bpy.types.Operator, ExportHelper):
 			)
 
 	def invoke(self, context, _event):
-		import os
-		if not self.filepath:
-			blend_filepath = context.blend_data.filepath
-			if not blend_filepath:
-				blend_filepath = "THE BLENDER OBJECT NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-			else:
-				blend_filepath = os.path.splitext(blend_filepath)[0]
-
-			self.filepath = blend_filepath + self.filename_ext
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			filename=EXPORT_COLLECTION_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -965,6 +1028,11 @@ class ImportSKT(bpy.types.Operator, ImportHelper):
 		
 		return {'FINISHED'}
 
+	def invoke(self, context, _event):
+		_set_initial_filepath(self, context, "appearance", "skeleton")
+		context.window_manager.fileselect_add(self)
+		return {'RUNNING_MODAL'}
+
 	def draw(self, context):
 		pass
 
@@ -1005,11 +1073,14 @@ class ExportSKT(bpy.types.Operator, ExportHelper):
 	filter_glob: StringProperty(default="*.skt", options={'HIDDEN'})
 
 	def invoke(self, context, _event):
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/skeleton/"
-
-		self.filepath += "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"skeleton",
+			filename=EXPORT_COLLECTION_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -1038,12 +1109,13 @@ class ExportSAT(bpy.types.Operator, ExportHelper):
 	export_skts: BoolProperty(name="Export Skeletons", description="When checked, will export skeleton collections to individual .skt files.", default=True)
 
 	def invoke(self, context, _event):
-		
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/mesh/"
-
-		self.filepath += "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			filename=EXPORT_COLLECTION_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -1064,7 +1136,7 @@ class SAT_PT_export_option(bpy.types.Panel):
 	def poll(cls, context):
 		sfile = context.space_data
 		operator = sfile.active_operator
-		return operator.bl_idname == "EXPORT_SCENE_OT_lod"
+		return operator.bl_idname == "EXPORT_SCENE_OT_sat"
 
 	def draw(self, context):
 		layout = self.layout
@@ -1176,7 +1248,7 @@ class SWG_Add_Material_Operator(bpy.types.Operator):
 		return {'FINISHED'}
  
 	def invoke(self, context, event):
-		self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/shader/"
+		_set_initial_filepath(self, context, "shader")
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
 
@@ -1204,9 +1276,14 @@ class SWG_Create_Apt_For_Msh(bpy.types.Operator):
 		return {'FINISHED'}
 
 	def invoke(self, context, event):
-		default_filename=context.active_object.name+".apt"
-		self.filename = default_filename
-		self.filepath = default_filename
+		default_filename = context.active_object.name + ".apt"
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			filename=default_filename,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
  
@@ -1246,9 +1323,14 @@ class SWG_Create_Sat_For_Mgn(bpy.types.Operator):
 		return {'FINISHED'}
 
 	def invoke(self, context, event):
-		default_filename=context.active_object.name.lower()+".sat"
-		self.filename = default_filename
-		self.filepath = default_filename
+		default_filename = context.active_object.name.lower() + ".sat"
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			filename=default_filename,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
  
@@ -1293,10 +1375,7 @@ class SWG_Load_Skeleton_For_MGN(bpy.types.Operator):
 		return {'FINISHED'}
 
 	def invoke(self, context, event):
-		# default_filename=context.active_object.name.lower()+".skt"
-		# self.filepath = default_filename		
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/skeleton/"
+		_set_initial_filepath(self, context, "appearance", "skeleton")
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
  
@@ -1345,15 +1424,13 @@ class SWG_Initialize_MGN_From_Existing(bpy.types.Operator):
 			scene_object["TRTS"] = base64.b64encode(mgn.binary_trts).decode('ASCII')
 
 		if mgn.occlusion_zones:
-			for i, ozc in enumerate(mgn.occlusion_zones):
-				face_map = scene_object.face_maps.new(name=ozc[0])
-				face_map.add(ozc[1])
+			for ozc in mgn.occlusion_zones:
+				face_zones.set_face_zone(scene_object.data, ozc[0], ozc[1])
 
 		return {'FINISHED'}
 
-	def invoke(self, context, event):	 
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/mesh/"
+	def invoke(self, context, event):
+		_set_initial_filepath(self, context, "appearance", "mesh")
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
  
@@ -1514,8 +1591,7 @@ class SWG_Load_Flr(bpy.types.Operator):
 		return {'FINISHED'}
 
 	def invoke(self, context, event):
-		if context.preferences.addons[__package__].preferences.swg_root != "":			
-			self.filepath = context.preferences.addons[__package__].preferences.swg_root +"/appearance/collision/"
+		_set_initial_filepath(self, context, "appearance", "collision")
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
  
@@ -1544,9 +1620,14 @@ class SWG_Write_Flr(bpy.types.Operator):
 		return {'FINISHED'}
 
 	def invoke(self, context, event):
-		import os
-		blend_filepath = "THE BLENDER OBJECT NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
-		self.filepath = blend_filepath + self.filename_ext
+		_set_initial_filepath(
+			self,
+			context,
+			"appearance",
+			"collision",
+			filename=EXPORT_OBJECT_NAME_PLACEHOLDER + self.filename_ext,
+			fallback_to_blend_dir=True,
+		)
 		context.window_manager.fileselect_add(self)
 		return {'RUNNING_MODAL'}
  
@@ -2045,6 +2126,7 @@ classes = (
 )
 
 def register():
+	face_zones.register()
 	for cls in lod_viewer.classes:
 		bpy.utils.register_class(cls)
 	bpy.types.Scene.swg_lod_viewer = bpy.props.PointerProperty(type=lod_viewer.SWGLodViewerSettings)
@@ -2069,6 +2151,7 @@ def unregister():
 		del bpy.types.Scene.swg_lod_viewer
 	for cls in reversed(lod_viewer.classes):
 		bpy.utils.unregister_class(cls)
+	face_zones.unregister()
 
 if __name__ == "__main__":
 	unregister()

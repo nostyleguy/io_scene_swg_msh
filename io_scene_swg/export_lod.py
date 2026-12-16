@@ -28,14 +28,12 @@ import time, datetime, array, functools, math
 from . import vector3D
 from . import swg_types
 from . import vertex_buffer_format
-from . import data_types
 from . import export_flr
 from . import export_msh
 from . import support
 from . import extents
 
 from mathutils import Matrix, Vector, Color
-from bpy_extras import io_utils, node_shader_utils
 
 from bpy_extras.wm_utils.progress_report import (
     ProgressReport,

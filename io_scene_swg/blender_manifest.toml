@@ -1,0 +1,24 @@
+schema_version = "1.0.0"
+
+id = "io_scene_swg"
+version = "4.0.0"
+name = "NSG SWG Tools"
+tagline = "Import-Export SWG .msh, .mgn, .lod, .cmp, .pob, .flr, and .skt"
+maintainer = "Nick 'NoStyleGuy' Rafalski"
+type = "add-on"
+
+tags = ["Import-Export"]
+
+blender_version_min = "4.2.0"
+
+license = [
+  "SPDX:MIT",
+]
+
+copyright = [
+  "2022-2026 Nick Rafalski, Alec Harley, Tim Maccabe, Rory King, Vera Lux",
+]
+
+[permissions]
+files = "Import and export SWG assets, shaders, and textures from disk"
+clipboard = "Copy POB interior buildout text to the clipboard"

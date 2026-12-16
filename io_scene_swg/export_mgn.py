@@ -22,7 +22,7 @@
 import bpy, collections, array, base64, time, datetime, bmesh, os
 from bpy.props import *
 from . import swg_types
-from . import data_types
+from . import face_zones
 
 oznfulllist = ['face','neck','skull','sideburn_l','sideburn_r','chest','torso_f','torso_b','waist_f','waist_b','r_thigh','r_shin','r_foot','l_thigh','l_shin','l_foot','r_arm','r_forearm','r_hand','l_arm','l_forearm','l_hand']
 
@@ -70,15 +70,12 @@ def export_mgn(filepath, extract_dir, obj, do_tangents = True):
                 
     bm = obj.to_mesh() 
     mesh_triangulate(bm)
-    
-    bm.calc_normals_split()
 
-    t_ln = array.array(data_types.ARRAY_FLOAT64, (0.0,)) * len(bm.loops) * 3
-    bm.loops.foreach_get("normal", t_ln)
+    t_ln = array.array('f', (0.0,)) * len(bm.corner_normals) * 3
+    bm.corner_normals.foreach_get("vector", t_ln)
     normals = list(map(list, zip(*[iter(t_ln)]*3)))    
     
     if do_tangents:
-        t_ln = array.array(data_types.ARRAY_FLOAT64, [0.0,]) * len(bm.loops) * 3
         uv_names = [uvlayer.name for uvlayer in bm.uv_layers]
         for name in uv_names:
             #print(f"Did tangents for UV map: {name}")
@@ -231,30 +228,19 @@ def export_mgn(filepath, extract_dir, obj, do_tangents = True):
     od = collections.OrderedDict(sorted(twdtdata.items()))
     mgn.twdt = list(od.values())
 
-    if len(obj.face_maps) > 0:
-        mgn.occlusion_zones=[]
-
-        face_maps = obj.face_maps
-
-        face_map_names_by_index={}
-
-        for i, face_map in enumerate(face_maps):
-            face_map_names_by_index[i]=face_map.name
-            mgn.occlusion_zones.append([face_map.name, []])
-
+    zones = face_zones.get_all_face_zones(bm)
+    if zones:
+        mgn.occlusion_zones = []
+        for zone_name, face_indices in zones:
+            converted_indices = [
+                blender_tri_index_to_my_tri_index[i]
+                for i in face_indices
+                if i in blender_tri_index_to_my_tri_index
+            ]
+            mgn.occlusion_zones.append([zone_name, converted_indices])
         print(f"Occlusion Zones: {str(mgn.occlusion_zones)}")
-        active_face_map = bm.face_maps.active if bm.face_maps.active else obj.data.face_maps.active
-        if active_face_map is not None:
-            for i, mesh_face_map in enumerate(active_face_map.data):
-                if mesh_face_map.value < 0:
-                    continue
-                n=face_maps[mesh_face_map.value].index     
-                zone_name=face_map_names_by_index[n]
-                converted_index=blender_tri_index_to_my_tri_index[i]       
-                mgn.occlusion_zones[n][1].append(converted_index)
-                #print(f"faces[{i}]: My Index: {converted_index} Name: {zone_name} Value {mesh_face_map.value} Blender Index: {n}")
     else:
-        print(f"No Face maps on model!")
+        print("No face zone attributes on model!")
 
     print(f"Assembling final IFF for MGN: {str(mgn)} ")
     mgn.write()

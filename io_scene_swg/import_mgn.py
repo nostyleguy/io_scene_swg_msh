@@ -22,8 +22,8 @@
 import bpy, base64
 from . import swg_types
 from . import support
+from . import face_zones
 from bpy.props import *
-from bpy_extras.io_utils import unpack_list, unpack_face_list
 from mathutils import Vector, Quaternion, Matrix, Euler
 import math
 
@@ -104,14 +104,12 @@ def import_mgn( context,
                     uvs_flat[uv_layer_num].append(psdt.uvs[uv_layer_num][tri.p1])
 
     mesh.from_pydata(blender_verts, edges, tris)
-    mesh.use_auto_smooth = True
     mesh.normals_split_custom_set(normals)
     mesh.transform(global_matrix)
     
     if mgn.occlusion_zones:
-        for i, ozc in enumerate(mgn.occlusion_zones):
-            face_map = scene_object.face_maps.new(name=ozc[0])
-            face_map.add(ozc[1])   
+        for ozc in mgn.occlusion_zones:
+            face_zones.set_face_zone(mesh, ozc[0], ozc[1])
 
     for flist in mesh.polygons: 
         for id, face_list in enumerate(faces_by_material):

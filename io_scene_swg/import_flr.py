@@ -22,11 +22,11 @@
 
 import os
 import bpy
-import bmesh
 from mathutils import Vector
 
 from .swg_types import FloorEdgeType, FloorFile
 from .support import convert_vector3, create_pathgraph
+from . import face_zones
 
 def import_flr(context, filepath, collection=None):
     flr = FloorFile(filepath)
@@ -64,26 +64,26 @@ def import_flr(context, filepath, collection=None):
     mesh.update()
     mesh.validate()
 
-    face_map = obj.face_maps.new(name="fallthrough")
-    face_map.add([x.index for x in flr.tris if x.fallthrough])
+    face_zones.set_face_zone(mesh, "fallthrough", [x.index for x in flr.tris if x.fallthrough])
 
+    wall_top_edges = []
     for edge in mesh.edges:
         edge_type = edge_types[frozenset(edge.vertices)]
         if edge_type == FloorEdgeType.Uncrossable:
             edge.use_seam = True
         elif edge_type == FloorEdgeType.WallBase:
             edge.use_edge_sharp = True
+        elif edge_type == FloorEdgeType.WallTop:
+            wall_top_edges.append(edge.index)
 
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    crease_layer = bm.edges.layers.crease.verify()
-    for edge in bm.edges:
-        key = frozenset(v.index for v in edge.verts)
-        edge_type = edge_types[key]
-        if edge_type == FloorEdgeType.WallTop:
-            edge[crease_layer] = 1.0
-    bm.to_mesh(mesh)
-    bm.free()
+    if wall_top_edges:
+        crease_attr = mesh.attributes.get("crease_edge")
+        if crease_attr is None:
+            crease_attr = mesh.attributes.new(name="crease_edge", type='FLOAT', domain='EDGE')
+        crease_values = [0.0] * len(mesh.edges)
+        for edge_idx in wall_top_edges:
+            crease_values[edge_idx] = 1.0
+        crease_attr.data.foreach_set("value", crease_values)
 
     if flr.pathGraph is not None:
         create_pathgraph(collection, flr.pathGraph, obj, True)

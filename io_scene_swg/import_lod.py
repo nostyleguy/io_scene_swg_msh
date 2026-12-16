@@ -26,7 +26,6 @@ from mathutils import Matrix, Vector, Color, Quaternion, Euler
 from bpy_extras.wm_utils.progress_report import ProgressReport
 from bpy_extras.object_utils import AddObjectHelper, object_data_add
 from bpy_extras.io_utils import axis_conversion
-from bpy_extras import node_shader_utils
 from bpy import utils
 
 from . import import_msh

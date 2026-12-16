@@ -26,6 +26,7 @@ import math
 import mathutils
 from .swg_types import FloorEdgeType, FloorFile, FloorTri, PathGraph, PathGraphNode, PathNodeType
 from .support import convert_vector3, getChildren
+from . import face_zones
 from mathutils import Vector
 
 SNAP_MAX_DIST_BELOW = 3.0
@@ -78,30 +79,12 @@ def export_flr(context, filepath):
     return {'FINISHED'}
 
 def get_fallthrough_tri_indices(current_obj, me):
-    """Polygon indices of `me` in the "fallthrough" face map, or None if the object has no such map.
+    """Polygon indices of `me` in the "fallthrough" face zone attribute, or None if absent.
 
-    Prefers the face map layer on `me` over obj.data, which is stale in edit mode.
+    Prefers the face attribute on `me` over obj.data, which is stale in edit mode.
     """
-    fallthrough_map_index = None
-    if current_obj.face_maps:
-        for face_map in current_obj.face_maps:
-            if face_map.name.lower() == "fallthrough":
-                fallthrough_map_index = face_map.index
-    if fallthrough_map_index is None:
-        return None
-
-    layer = None
-    if me is not None and me.face_maps.active:
-        layer = me.face_maps.active
-    elif current_obj.data.face_maps.active:
-        layer = current_obj.data.face_maps.active
-    if layer is None:
-        return set()
-
-    values = [m_face_map.value for m_face_map in layer.data]
-    if me is not None and len(values) != len(me.polygons):
-        print(f"Warning! {current_obj.name} has {len(me.polygons)} polygons but {len(values)} face map entries. Fallthrough flags may be incomplete (leave edit mode and try again).")
-    return {i for i, value in enumerate(values) if value == fallthrough_map_index}
+    mesh = me if me is not None else current_obj.data
+    return face_zones.get_face_zone_indices(mesh, "fallthrough", case_insensitive=True)
 
 def build_floor(current_obj, portal_objects):
     """Build a FloorFile in memory from a Blender mesh object. Does not write to disk."""
@@ -111,13 +94,13 @@ def build_floor(current_obj, portal_objects):
 
     me = current_obj.to_mesh()
 
-    # Find the tris in the "fallthrough" face map
+    # Find the tris in the "fallthrough" face zone
     fallthrough_tris = get_fallthrough_tri_indices(current_obj, me)
     if fallthrough_tris is None:
-        print("Warning! No 'fallthrough' FaceMap found, no triangles can be marked as fallthrough!")
+        print("Warning! No 'fallthrough' face zone attribute found, no triangles can be marked as fallthrough!")
         fallthrough_tris = set()
     else:
-        print(f"{current_obj.name} has 'fallthrough' facemap. Good to go")
+        print(f"{current_obj.name} has 'fallthrough' face zone. Good to go")
 
     for v in me.vertices:
         flr.verts.append(convert_vector3([v.co[0], v.co[1], v.co[2]]))
@@ -271,6 +254,12 @@ def _match_segment_to_poly(a, b, poly_verts):
 
 def create_floor_triangles_from_mesh(obj, me, portal_objects):
     tris = []
+    crease_attr = me.attributes.get("crease_edge")
+    crease_values = None
+    if crease_attr is not None and crease_attr.domain == 'EDGE' and crease_attr.data_type == 'FLOAT':
+        crease_values = [0.0] * len(me.edges)
+        crease_attr.data.foreach_get("value", crease_values)
+
     edge_types = {}
     for edge in me.edges:
         key = frozenset(edge.vertices)
@@ -279,7 +268,7 @@ def create_floor_triangles_from_mesh(obj, me, portal_objects):
             edge_types[key] = FloorEdgeType.Uncrossable
         elif edge.use_edge_sharp:
             edge_types[key] = FloorEdgeType.WallBase
-        elif edge.crease > 0.9:
+        elif crease_values is not None and crease_values[edge.index] > 0.9:
             edge_types[key] = FloorEdgeType.WallTop
 
     # Build edge-to-triangle adjacency map for O(1) neighbor lookups

@@ -24,10 +24,8 @@ import base64, os, bpy, time, datetime, math
 import bmesh
 from mathutils import Matrix, Vector, Color, Quaternion, Euler
 
-from bpy_extras.io_utils import unpack_list
 from bpy_extras.wm_utils.progress_report import ProgressReport
 from bpy_extras.object_utils import AddObjectHelper, object_data_add
-from bpy_extras import node_shader_utils
 from bpy import utils
 
 from . import vertex_buffer_format
@@ -43,7 +41,7 @@ def images_in_tree(node_tree):
 
 def all_images():
 	for mat in bpy.data.materials:
-		if mat.use_nodes:
+		if mat.node_tree:
 			return set(filter(None, images_in_tree(mat.node_tree)))
 
 def rotate_object(obj, rot_mat):
@@ -233,7 +231,6 @@ def import_msh(context,
 	for flist in mesh.polygons:
 		flist.material_index = materials_by_face_index[flist.index]
 
-	mesh.use_auto_smooth = True
 	mesh.normals_split_custom_set(normals)
 	
 	for depth, uvs in uvs_by_depth.items():		
@@ -248,22 +245,19 @@ def import_msh(context,
 			uv_layer.data[loop_index].uv = [uv[0], (uv[1] if not flip_uv_vertical else (1.0 - uv[1]))]
 
 	if any_sps_has_color0:
-		mesh.vertex_colors.new(name="color0")
-		color_layer = mesh.vertex_colors["color0"]
+		color_layer = mesh.color_attributes.new(name="color0", type='BYTE_COLOR', domain='CORNER')
 		try:
 			for idx in range(0, len(color0)):
-				color_layer.data[idx].color = color0[idx]
-				c=color_layer.data[idx].color
-		except:
+				color_layer.data[idx].color_srgb = color0[idx]
+		except Exception:
 			print(f"Warning! Color0 only has {len(color0)} but need {len(color_layer.data)}")
 
 	if any_sps_has_color1:
-		mesh.vertex_colors.new(name="color1")
-		color_layer = mesh.vertex_colors["color1"]
+		color_layer = mesh.color_attributes.new(name="color1", type='BYTE_COLOR', domain='CORNER')
 		try:
 			for idx in range(0, len(color1)):
-				color_layer.data[idx].color = color1[idx] 
-		except:
+				color_layer.data[idx].color_srgb = color1[idx]
+		except Exception:
 			print(f"Warning! Color1 only has {len(color1)} but need {len(color_layer.data)}")
 
 	mesh.update()

@@ -28,12 +28,10 @@ import time, datetime, array, functools, math
 from . import vector3D
 from . import swg_types
 from . import vertex_buffer_format
-from . import data_types
 from . import extents
 from . import support
 
 from mathutils import Matrix, Vector, Color
-from bpy_extras import io_utils, node_shader_utils
 
 from bpy_extras.wm_utils.progress_report import (
 	ProgressReport,
@@ -90,13 +88,12 @@ def export_one(fullpath, extract_dir, obj, flip_uv_vertical):
 		me.flip_normals()
 
 	me.calc_loop_triangles()
-	me.calc_normals_split()
 
-	for layer in me.vertex_colors:
+	for layer in me.color_attributes:
 		print(f"Color layer: {layer.name}")
 
-	t_ln = array.array(data_types.ARRAY_FLOAT64, (0.0,)) * len(me.loops) * 3
-	me.loops.foreach_get("normal", t_ln)
+	t_ln = array.array('f', (0.0,)) * len(me.corner_normals) * 3
+	me.corner_normals.foreach_get("vector", t_ln)
 	normals = list(map(list, zip(*[iter(t_ln)]*3)))
 
 	uv_names = [uvlayer.name for uvlayer in me.uv_layers]
@@ -148,19 +145,19 @@ def export_one(fullpath, extract_dir, obj, flip_uv_vertical):
 			thisSPS.flags = vertex_buffer_format.setNumberOfTextureCoordinateSets(thisSPS.flags, uv_dim)
 			thisSPS.flags = vertex_buffer_format.setTextureCoordinateSetDimension(thisSPS.flags, uv_dim - 1, 4)
 
-		color0_layer = None
+		color0_attr = None
 		if doColor0:
-			if "color0" in me.vertex_colors:
-				color0_layer = me.vertex_colors["color0"].data
-			elif len(me.vertex_colors) > 0:
-				color0_layer = me.vertex_colors[0].data
+			if "color0" in me.color_attributes:
+				color0_attr = me.color_attributes["color0"]
+			elif len(me.color_attributes) > 0:
+				color0_attr = me.color_attributes[0]
 
-		color1_layer = None
+		color1_attr = None
 		if doColor1:
-			if "color1" in me.vertex_colors:
-				color1_layer = me.vertex_colors["color1"].data
-			elif len(me.vertex_colors) > 1:
-				color1_layer = me.vertex_colors[1].data
+			if "color1" in me.color_attributes:
+				color1_attr = me.color_attributes["color1"]
+			elif len(me.color_attributes) > 1:
+				color1_attr = me.color_attributes[1]
 
 		num_uv_layers = min(uvSets, len(me.uv_layers))
 
@@ -182,8 +179,17 @@ def export_one(fullpath, extract_dir, obj, flip_uv_vertical):
 				while len(uvs) < uvSets:
 					uvs.append(Vector((0.0, 0.0)))
 
-				color0_val = tuple(color0_layer[l_index].color) if color0_layer is not None else ((1.0, 1.0, 1.0, 1.0) if doColor0 else None)
-				color1_val = tuple(color1_layer[l_index].color) if color1_layer is not None else ((1.0, 1.0, 1.0, 1.0) if doColor1 else None)
+				if color0_attr is not None:
+					c0_idx = vert_idx if color0_attr.domain == 'POINT' else l_index
+					color0_val = tuple(color0_attr.data[c0_idx].color_srgb)
+				else:
+					color0_val = (1.0, 1.0, 1.0, 1.0) if doColor0 else None
+
+				if color1_attr is not None:
+					c1_idx = vert_idx if color1_attr.domain == 'POINT' else l_index
+					color1_val = tuple(color1_attr.data[c1_idx].color_srgb)
+				else:
+					color1_val = (1.0, 1.0, 1.0, 1.0) if doColor1 else None
 
 				if doDOT3 and uv_names:
 					loop = me.loops[l_index]

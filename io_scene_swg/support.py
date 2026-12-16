@@ -1,7 +1,6 @@
 import os, bpy, math, mathutils
 import numpy as np
 from bpy_extras.image_utils import load_image
-from bpy_extras import node_shader_utils
 from bpy_extras.io_utils import axis_conversion
 from mathutils import Vector, Matrix
 import bmesh
@@ -88,7 +87,8 @@ def load_shared_image(path, root, convert_to_png = False):
 
 def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 	material.use_backface_culling = True
-	material.use_nodes = True
+	if material.node_tree is None:
+		material.use_nodes = True
 	node_tree = material.node_tree
 	for node in node_tree.nodes:
 		node_tree.nodes.remove(node)
@@ -119,7 +119,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 				shader_effects += SWG_EFT_HUEMAP_RB
 			else:
 				shader_effects += SWG_EFT_HUEMAP
-		elif shader.effect.startswith("effect\h_"):
+		elif shader.effect.startswith(r"effect\h_"):
 			shader_effects += SWG_EFT_HUEFULL
 	
 	x_ofs = 0
@@ -152,7 +152,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 			# Connect MAIN texture Color to Vector Color Multiply Color 2
 			#node_tree.links.new(attribute_multiply_node.inputs[7], main_node.outputs[0])
 			# Connect Vector Color Multiply to BSDF Base Color
-			node_tree.links.new(bsdf.inputs[0], attribute_multiply_node.outputs[2])
+			node_tree.links.new(bsdf.inputs['Base Color'], attribute_multiply_node.outputs[2])
 
 	main_node = None
 	if shader.main:
@@ -166,7 +166,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 			main_node.image.alpha_mode = 'CHANNEL_PACKED'
 			if attribute_multiply_node == None:
 				# Connect MAIN texture Color to BSDF Base Color
-				node_tree.links.new(bsdf.inputs[0], main_node.outputs[0])
+				node_tree.links.new(bsdf.inputs['Base Color'], main_node.outputs[0])
 			else:
 				# Connect MAIN texture Color to Vector Color Multiply Color 2
 				node_tree.links.new(attribute_multiply_node.inputs[7], main_node.outputs[0])
@@ -240,7 +240,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 						node_tree.links.new(hueb_multiply_node.inputs[7], hueb_mix_node.outputs[2])
 						if attribute_multiply_node == None:
 							# Connect Hue B Multiply Color to BSDF Base Color
-							node_tree.links.new(bsdf.inputs[0], hueb_multiply_node.outputs[2])
+							node_tree.links.new(bsdf.inputs['Base Color'], hueb_multiply_node.outputs[2])
 						else:
 							# Connect Hue B Multiply Color to Vector Color Multiply Color 2
 							node_tree.links.new(attribute_multiply_node.inputs[7], hueb_multiply_node.outputs[2])
@@ -264,7 +264,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 						# Connect MAIN Hue Multiply Color to BSDF Base Color
 						if attribute_multiply_node == None:
 							# Connect Hue Multiply Color to BSDF Base Color
-							node_tree.links.new(bsdf.inputs[0], hue_multiply_node.outputs[2])
+							node_tree.links.new(bsdf.inputs['Base Color'], hue_multiply_node.outputs[2])
 						else:
 							# Connect Hue Multiply Color to Vector Color Multiply Color 2
 							node_tree.links.new(attribute_multiply_node.inputs[7], hue_multiply_node.outputs[2])
@@ -296,10 +296,10 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 					# Connect Hue B Mix Color to Hue B Multiply Color 2
 					node_tree.links.new(hueb_multiply_node.inputs[7], hue_multiply_node.outputs[0])
 					# Connect Hue B Multiply Color to BSDF Base Color
-					node_tree.links.new(bsdf.inputs[0], hueb_multiply_node.outputs[0])
+					node_tree.links.new(bsdf.inputs['Base Color'], hueb_multiply_node.outputs[0])
 					if attribute_multiply_node == None:
 						# Connect Hue B Multiply Color to BSDF Base Color
-						node_tree.links.new(bsdf.inputs[0], hueb_multiply_node.outputs[2])
+						node_tree.links.new(bsdf.inputs['Base Color'], hueb_multiply_node.outputs[2])
 					else:
 						# Connect Hue B Multiply Color to Vector Color Multiply Color 2
 						node_tree.links.new(attribute_multiply_node.inputs[7], hueb_multiply_node.outputs[2])
@@ -320,7 +320,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 					hue_multiply_node.inputs[7].default_value = (1, 1, 1, 1)
 				# Connect MAIN texture Color to Hue Multiply Color 1
 				node_tree.links.new(hue_multiply_node.inputs[6], main_node.outputs[0])
-				node_tree.links.new(bsdf.inputs[0], hue_multiply_node.outputs[2])
+				node_tree.links.new(bsdf.inputs['Base Color'], hue_multiply_node.outputs[2])
 			
 			# Hue Mapping Red Blue
 			elif (shader_effects & SWG_EFT_HUEMAP_RB) and (shader.hueb):
@@ -332,7 +332,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 					hueb_node.label = "HUEB"
 					hueb_node.location = (-1100 + x_ofs, 300)
 					hueb_node.image = hueb_image
-					hueb_node.image.colorspace_settings.name = 'Raw'
+					hueb_node.image.colorspace_settings.name = 'Non-Color'
 					#hueb_node.image.alpha_mode = 'CHANNEL_PACKED'
 
 					# Separate the hue map's color channels
@@ -384,20 +384,19 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 					# Connect Hue Influence Mix Color to Hue Multiply Color 2
 					node_tree.links.new(hue_multiply_node.inputs[7], hue_influence_node.outputs[2])
 					# Connect Hue B Multiply Color to BSDF Base Color
-					node_tree.links.new(bsdf.inputs[0], hue_multiply_node.outputs[2])
+					node_tree.links.new(bsdf.inputs['Base Color'], hue_multiply_node.outputs[2])
 			
 			if not main_node.outputs[1].is_linked:
 				# Transparency
 				if (shader_effects & SWG_EFT_ALPHA):
 					# Connect MAIN texture Alpha to BSDF Alpha
-					node_tree.links.new(bsdf.inputs[21], main_node.outputs[1])
-					material.blend_method = 'HASHED'
-					material.shadow_method = 'HASHED'
+					node_tree.links.new(bsdf.inputs['Alpha'], main_node.outputs[1])
+					material.surface_render_method = 'DITHERED'
 				# Specular
 				elif (shader_effects & SWG_EFT_SPEC):
 					if shader.specular == None or shader.specular == shader.main:
 						# Connect MAIN texture Alpha to BSDF Specular
-						node_tree.links.new(bsdf.inputs[7], main_node.outputs[1])
+						node_tree.links.new(bsdf.inputs['Specular IOR Level'], main_node.outputs[1])
 				# Emission Map
 				elif (shader_effects & SWG_EFT_EMISMAP):
 					if shader.emission == None or shader.emission == shader.main:
@@ -409,22 +408,24 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 						node_tree.links.new(emis_node.inputs[0], main_node.outputs[0])
 						node_tree.links.new(emis_node.inputs[1], main_node.outputs[1])
 						# Connect Vector Multiply Node to BSDF Emission
-						node_tree.links.new(bsdf.inputs[19], emis_node.outputs[0])
+						node_tree.links.new(bsdf.inputs['Emission Color'], emis_node.outputs[0])
+						bsdf.inputs['Emission Strength'].default_value = 1.0
 				# Emission Full
 				if (shader_effects & SWG_EFT_EMISFULL):
 					# Connect MAIN texture Color to BSDF Emission
-					node_tree.links.new(bsdf.inputs[19], main_node.outputs[0])
+					node_tree.links.new(bsdf.inputs['Emission Color'], main_node.outputs[0])
+					bsdf.inputs['Emission Strength'].default_value = 1.0
 		
 		# Transparency fallback
 		elif (shader_effects & SWG_EFT_ALPHA):
-			material.blend_method = 'BLEND'
-			bsdf.inputs[21].default_value = 0.1
+			material.surface_render_method = 'BLENDED'
+			bsdf.inputs['Alpha'].default_value = 0.1
 	# Transparency fallback
 	elif (shader_effects & SWG_EFT_ALPHA):
-		material.blend_method = 'BLEND'
-		bsdf.inputs[21].default_value = 0.1
+		material.surface_render_method = 'BLENDED'
+		bsdf.inputs['Alpha'].default_value = 0.1
 	
-	bsdf.inputs[7].default_value = 0.0
+	bsdf.inputs['Specular IOR Level'].default_value = 0.0
 
 	if shader.specular:
 		if shader.specular != shader.main and shader.specular != shader.normal:
@@ -435,9 +436,9 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 				spec_node.location = (-525, -260)
 				spec_node.image = spec_image
 				if spec_image != main_image:
-					spec_node.image.colorspace_settings.name = 'Raw'
+					spec_node.image.colorspace_settings.name = 'Non-Color'
 				# Connect SPEC texture Alpha to BSDF Specular
-				node_tree.links.new(bsdf.inputs[7], spec_node.outputs[1])
+				node_tree.links.new(bsdf.inputs['Specular IOR Level'], spec_node.outputs[1])
 
 	if shader.compressed_normal:
 		normal_image = load_shared_image(shader.compressed_normal, root_dir, tex_to_png)
@@ -447,7 +448,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 			normal_node.location = (-1850, -560)
 			normal_node.image = normal_image
 			#normal_node.image.alpha_mode = 'CHANNEL_PACKED'
-			normal_node.image.colorspace_settings.name = 'Raw'
+			normal_node.image.colorspace_settings.name = 'Non-Color'
 
 			# Separate the Compressed Normal's color channels
 			split_color_node = nodes.new('ShaderNodeSeparateColor')
@@ -551,17 +552,17 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 			normal_node.label = "NRML"
 			normal_node.location = (-450, -575)
 			normal_node.image = normal_image
-			normal_node.image.colorspace_settings.name = 'Raw'
+			normal_node.image.colorspace_settings.name = 'Non-Color'
 			#normal_node.image.alpha_mode = 'CHANNEL_PACKED'
 			map_node = nodes.new('ShaderNodeNormalMap')
 			map_node.location = (-175, -575)
 			# Connect NRML texture Color to Vector Normal Map Node Color
 			node_tree.links.new(map_node.inputs[1], normal_node.outputs[0])
 			# Connect Vector Normal Map Node to BSDF Normal
-			node_tree.links.new(bsdf.inputs[22], map_node.outputs[0])
+			node_tree.links.new(bsdf.inputs['Normal'], map_node.outputs[0])
 			
-			if (shader_effects & SWG_EFT_SPEC) and not bsdf.inputs[7].is_linked:
-				node_tree.links.new(bsdf.inputs[7], normal_node.outputs[1])
+			if (shader_effects & SWG_EFT_SPEC) and not bsdf.inputs['Specular IOR Level'].is_linked:
+				node_tree.links.new(bsdf.inputs['Specular IOR Level'], normal_node.outputs[1])
 			# Emission Map
 			elif (shader_effects & SWG_EFT_EMISMAP) and main_node != None:
 				if shader.emission == None or shader.emission == shader.normal:
@@ -574,7 +575,8 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 					# Connect NRML texture Alpha to Vector Multiply Node
 					node_tree.links.new(emis_node.inputs[1], normal_node.outputs[1])
 					# Connect Vector Multiply Node to BSDF Emission
-					node_tree.links.new(bsdf.inputs[19], emis_node.outputs[0])
+					node_tree.links.new(bsdf.inputs['Emission Color'], emis_node.outputs[0])
+					bsdf.inputs['Emission Strength'].default_value = 1.0
 	
 	if shader.emission and shader.emission != shader.main and shader.emission != shader.normal:
 		emis_image = load_shared_image(shader.emission, root_dir, tex_to_png)
@@ -584,7 +586,7 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 			emismap_node.location = (-225, 260)
 			emismap_node.image = emis_image
 			if emis_image != main_image:
-				emismap_node.image.colorspace_settings.name = 'Raw'
+				emismap_node.image.colorspace_settings.name = 'Non-Color'
 
 			emis_node = nodes.new('ShaderNodeVectorMath')
 			emis_node.operation = 'MULTIPLY'
@@ -594,7 +596,8 @@ def configure_material_from_swg_shader(material, shader, root_dir, tex_to_png):
 			# Connect EMIS texture Alpha to Vector Multiply Node
 			node_tree.links.new(emis_node.inputs[1], emismap_node.outputs[1])
 			# Connect Vector Multiply Node to BSDF Emission
-			node_tree.links.new(bsdf.inputs[19], emis_node.outputs[0])
+			node_tree.links.new(bsdf.inputs['Emission Color'], emis_node.outputs[0])
+			bsdf.inputs['Emission Strength'].default_value = 1.0
 
 def add_sphere(collection, collision, broadphase):
 	sph = bpy.data.objects.new(name="Sphere", object_data=None)		

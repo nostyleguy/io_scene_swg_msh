@@ -19,10 +19,8 @@
 # LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
-from audioop import cross
 from enum import IntEnum
 import math, struct
-from re import I
 from sys import maxsize
 from xml.dom import minidom
 from . import support
