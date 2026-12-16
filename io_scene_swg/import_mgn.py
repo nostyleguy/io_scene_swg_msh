@@ -145,14 +145,15 @@ def import_mgn( context,
             #    print(f"Capped bone weight contribution of: {i} {weight[0]} to {weight[1]}!")
             vgs[weight[0]].add([i], weight[1], 'ADD')
     
-    scene_object.shape_key_add(name='Basis')
+    basis = scene_object.shape_key_add(name='Basis', from_mix=False)
     for i, blend in enumerate(mgn.blends):
-        sk = scene_object.shape_key_add(name=blend.name)
+        sk = scene_object.shape_key_add(name=blend.name, from_mix=False)
+        sk.value = 0.0
         for vert in blend.positions:
             id = vert[0]
             delta = [vert[1][0], vert[1][1], -vert[1][2]]
             delta_v = Vector(delta)
-            sk.data[id].co = scene_object.data.vertices[id].co + (global_matrix @ delta_v)
+            sk.data[id].co = basis.data[id].co + (global_matrix @ delta_v)
     
     for i, skel in enumerate(mgn.skeletons):
         scene_object[f'SKTM_{i}'] = skel

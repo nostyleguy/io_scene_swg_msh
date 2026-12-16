@@ -1405,9 +1405,10 @@ class SWG_Initialize_MGN_From_Existing(bpy.types.Operator):
 		for bone in mgn.joint_names:
 			vg = scene_object.vertex_groups.new(name=bone)
 
-		scene_object.shape_key_add(name='Basis')
+		scene_object.shape_key_add(name='Basis', from_mix=False)
 		for i, blend in enumerate(mgn.blends):
-			sk = scene_object.shape_key_add(name=blend.name)
+			sk = scene_object.shape_key_add(name=blend.name, from_mix=False)
+			sk.value = 0.0
 		
 		for i, skel in enumerate(mgn.skeletons):
 			scene_object[f'SKTM_{i}'] = skel
@@ -1549,7 +1550,7 @@ class SWG_Generate_Blends_From_Other(bpy.types.Operator):
 
 		basis = keys.key_blocks[0].data
 		for key in keys.key_blocks:
-			sk = destination.shape_key_add(name=key.name)
+			sk = destination.shape_key_add(name=key.name, from_mix=False)
 
 			# deltas=key.data
 			# for i, delta in enumerate(deltas):
@@ -1559,6 +1560,8 @@ class SWG_Generate_Blends_From_Other(bpy.types.Operator):
 			if(key.name == "Basis"):
 				print(f"Skipping Basis...")
 				continue
+
+			sk.value = 0.0
 
 			# for each vert in Destination Mesh, add a delta to the Shape key based on its corresponding vert's delta in the same key of the other mesh...
 			for vert in dverts:
