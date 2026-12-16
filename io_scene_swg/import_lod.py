@@ -90,15 +90,53 @@ def load_new(context,
 
 
     for id, lod in lodFile.lods.items():
-        lod[2] = os.path.join("appearance",lod[2])
-        file = support.find_file(lod[2], s)
+        rel_path = lod[2]
+        file = support.find_file(rel_path, s)
+        if file is None:
+            file = support.find_file(os.path.join("appearance", rel_path), s)
+        if file and file.lower().endswith(".apt"):
+            apt = swg_types.AptFile(file)
+            apt.load()
+            file = apt.get_reference_fullpath(s)
         if file == None:
-            print(f"Couldn't find mesh path: {lod[2]}")
+            print(f"Couldn't find LOD child path: {rel_path}")
             continue
-        elif file.endswith(".msh"):
-            print(f"Importing mesh: {lod[2]} from {file}")
+        elif file.lower().endswith(".msh"):
+            print(f"Importing mesh: {rel_path} from {file}")
             obj = import_msh.import_msh(context, file, lods, flip_uv_vertical, remove_duplicate_verts, True)
-            obj['distance'] = lod[1]
+            if obj and not isinstance(obj, set):
+                obj['distance'] = lod[1]
+        elif file.lower().endswith(".cmp"):
+            from . import import_cmp
+            print(f"Importing cmp: {rel_path} from {file}")
+            res = import_cmp.load_new(
+                context,
+                file,
+                parent=lods,
+                flip_uv_vertical=flip_uv_vertical,
+                remove_duplicate_verts=remove_duplicate_verts,
+                do_floor=False,
+                do_collision=False,
+            )
+            if isinstance(res, tuple) and res[0] == 'SUCCESS':
+                res[1]['distance'] = lod[1]
+            else:
+                print(f"Error while importing CMP LOD child: {file}")
+        elif file.lower().endswith(".lod"):
+            print(f"Importing nested lod: {rel_path} from {file}")
+            res = load_new(
+                context,
+                file,
+                parent=lods,
+                flip_uv_vertical=flip_uv_vertical,
+                remove_duplicate_verts=remove_duplicate_verts,
+                do_floor=False,
+                do_collision=False,
+            )
+            if isinstance(res, tuple) and res[0] == 'SUCCESS':
+                res[1]['distance'] = lod[1]
+            else:
+                print(f"Error while importing nested LOD child: {file}")
         else:
             print(f"Unhandled LOD Child type: {file}")
 

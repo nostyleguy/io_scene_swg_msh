@@ -23,10 +23,10 @@
 bl_info = {
 	"name": "NSG SWG Tools",
 	"author": "Nick 'NoStyleGuy' Rafalski, Alec 'Elour' Harley, Tim 'RhapsodyInGeek' Maccabe, Rory 'Geit' King, and Vera 'sinewavey' Lux",
-	"version": (3, 1, 9),
+	"version": (3, 2, 0),
 	"blender": (2, 81, 6),
 	"location": "File > Import-Export",
-	"description": "Import-Export SWG .msh, .mgn, .lod and .pob",
+	"description": "Import-Export SWG .msh, .mgn, .lod, .cmp and .pob",
 	"warning": "NOT Compatible with Blender 4.x yet! Features that use Face Maps (MGN occlusion, floor fallthroughs) will fail!",
 	"doc_url": "None",
 	"support": 'COMMUNITY',
@@ -47,6 +47,9 @@ if "bpy" in locals():
 	importlib.reload(export_mgn)
 	importlib.reload(import_lod)
 	importlib.reload(export_lod)
+	importlib.reload(import_cmp)
+	importlib.reload(export_cmp)
+	importlib.reload(lod_viewer)
 	importlib.reload(import_flr)
 	importlib.reload(export_flr)
 	importlib.reload(import_pob)
@@ -69,6 +72,9 @@ else:
 	from . import export_mgn
 	from . import import_lod
 	from . import export_lod
+	from . import import_cmp
+	from . import export_cmp
+	from . import lod_viewer
 	from . import import_flr
 	from . import export_flr
 	from . import import_pob
@@ -113,6 +119,8 @@ def import_swg_file(context, file):
 		apt = swg_types.AptFile(fullpath, "")	
 	elif file.endswith(".lod"):
 		lod = swg_types.LodFile(fullpath)
+	elif file.endswith(".cmp"):
+		cmp = swg_types.CmpFile(fullpath)
 	elif file.endswith(".msh"):
 		msh = swg_types.SWGMesh(fullpath, SWG_ROOT)
 	else:
@@ -558,6 +566,144 @@ class LOD_PT_export_option(bpy.types.Panel):
 		layout.prop(operator, 'flip_uv_vertical')
 		layout.prop(operator, 'export_children')
 
+class ImportCMP(bpy.types.Operator, ImportHelper):
+	"""Load a SWG CMP File"""
+	bl_idname = "import_scene.cmp"
+	bl_label = "Import Cmp"
+	bl_options = {'PRESET', 'UNDO'}
+
+	filename_ext = ".cmp"
+	filter_glob: StringProperty(
+				default="*.cmp",
+				options={'HIDDEN'},
+		)
+
+	flip_uv_vertical: BoolProperty(
+			name="Flip UV Vertically",
+			description="SWG seems to interpret the DDS vertical axis opposite as Blender does. Need to flip UVs on import AND export to be able to use Blender UV mapping without being destructive.",
+			default=True,
+			)
+	remove_duplicate_verts: BoolProperty(
+			name="Remove Duplicate Verts",
+			description="Attempt to remove verts that are probably duplicates (within 0.0001 units of each other)",
+			default=True,
+			)
+
+	files: CollectionProperty(
+			type=bpy.types.OperatorFileListElement,
+			options={'HIDDEN', 'SKIP_SAVE'},
+		)
+
+	def execute(self, context):
+		keywords = self.as_keywords(ignore=("filter_glob",
+											"files",
+											"filepath"))
+		for f in self.files:
+			dirname = os.path.dirname(self.filepath)
+			filepath = os.path.join(dirname, f.name)
+			result = import_cmp.load_new(context, filepath, parent=None, **keywords)
+			if 'ERROR' in result or 'CANCELLED' in result:
+				self.report({'ERROR'}, f'Something went wrong importing CMP: {filepath}')
+				return {'CANCELLED'}
+		return {'FINISHED'}
+
+	def invoke(self, context, _event):
+		if context.preferences.addons[__package__].preferences.swg_root != "":
+			self.filepath = context.preferences.addons[__package__].preferences.swg_root + "/appearance/component/"
+		context.window_manager.fileselect_add(self)
+		return {'RUNNING_MODAL'}
+
+	def draw(self, context):
+		pass
+
+class CMP_PT_import_option(bpy.types.Panel):
+	bl_space_type = 'FILE_BROWSER'
+	bl_region_type = 'TOOL_PROPS'
+	bl_label = "CMP Options"
+	bl_parent_id = "FILE_PT_operator"
+
+	@classmethod
+	def poll(cls, context):
+		sfile = context.space_data
+		operator = sfile.active_operator
+		return operator.bl_idname == "IMPORT_SCENE_OT_cmp"
+
+	def draw(self, context):
+		layout = self.layout
+		layout.use_property_split = True
+		layout.use_property_decorate = False  # No animation.
+
+		sfile = context.space_data
+		operator = sfile.active_operator
+		layout.prop(operator, 'flip_uv_vertical')
+		layout.prop(operator, 'remove_duplicate_verts')
+
+class ExportCMP(bpy.types.Operator, ExportHelper):
+	"""Save a SWG .cmp File"""
+
+	bl_idname = "export_scene.cmp"
+	bl_label = 'Export Cmp'
+	bl_description = "Export SWG Component Appearance. Note, the filename you give won't be used, but the directory will. The final .cmp filename will be whatever the name of the active Blender collection is"
+	bl_options = {'PRESET'}
+
+	filename_ext = ".cmp"
+	filter_glob: StringProperty(
+			default="*.cmp",
+			options={'HIDDEN'},
+			)
+
+	flip_uv_vertical: BoolProperty(
+			name="Flip UV Vertically",
+			description="SWG seems to flip DDS vertical axis, but blender doesn't. Need to flip UVs on import and export to be able to use Blender UV mapping without being destructive",
+			default=True,
+			)
+
+	export_children: BoolProperty(
+			name="Export Children",
+			description="When checked, will export children (under 'Parts') to individual .lod/.msh/.cmp files. Uncheck to save export time if you only modified collision/hardpoints/floor/etc.",
+			default=True,
+			)
+
+	def invoke(self, context, _event):
+		if context.preferences.addons[__package__].preferences.swg_root != "":
+			self.filepath = context.preferences.addons[__package__].preferences.swg_root + "/appearance/component/"
+
+		self.filepath += "THE BLENDER COLLECTION NAME WILL BE USED AS THE FILENAME, EXPORTED INTO THIS DIRECTORY!"
+
+		context.window_manager.fileselect_add(self)
+		return {'RUNNING_MODAL'}
+
+	def execute(self, context):
+		keywords = self.as_keywords(ignore=("filter_glob",
+											"check_existing"
+											))
+		return export_cmp.save(context, **keywords)
+
+	def draw(self, context):
+		pass
+
+class CMP_PT_export_option(bpy.types.Panel):
+	bl_space_type = 'FILE_BROWSER'
+	bl_region_type = 'TOOL_PROPS'
+	bl_label = "Option"
+	bl_parent_id = "FILE_PT_operator"
+
+	@classmethod
+	def poll(cls, context):
+		sfile = context.space_data
+		operator = sfile.active_operator
+		return operator.bl_idname == "EXPORT_SCENE_OT_cmp"
+
+	def draw(self, context):
+		layout = self.layout
+		layout.use_property_split = True
+		layout.use_property_decorate = False  # No animation.
+
+		sfile = context.space_data
+		operator = sfile.active_operator
+		layout.prop(operator, 'flip_uv_vertical')
+		layout.prop(operator, 'export_children')
+
 class ExportLMG(bpy.types.Operator, ExportHelper):
 	"""Save a SWG .lmg File"""
 
@@ -934,6 +1080,7 @@ class SAT_PT_export_option(bpy.types.Panel):
 
 def import_operators(self, context):
 	self.layout.operator(ImportLOD.bl_idname, text="SWG Static Level of Detail (.lod)")
+	self.layout.operator(ImportCMP.bl_idname, text="SWG Component Appearance (.cmp)")
 	self.layout.operator(ImportMSH.bl_idname, text="SWG Static Mesh (.msh)")
 	self.layout.operator(ImportMGN.bl_idname, text="SWG Animated Mesh (.mgn)")
 	self.layout.operator(ImportSKT.bl_idname, text="SWG Skeleton (.skt)")
@@ -941,6 +1088,7 @@ def import_operators(self, context):
 
 def export_operators(self, context):
 	self.layout.operator(ExportLOD.bl_idname, text="SWG Static Level of Detail (.lod)")
+	self.layout.operator(ExportCMP.bl_idname, text="SWG Component Appearance (.cmp)")
 	self.layout.operator(ExportMSH.bl_idname, text="SWG Static Mesh (.msh)")
 	self.layout.operator(ExportSAT.bl_idname, text="SWG Skeletal Animation Template (.sat)")
 	self.layout.operator(ExportLMG.bl_idname, text="SWG Animated Level of Detail (.lmg)")
@@ -1438,19 +1586,52 @@ class SWG_Create_LOD(bpy.types.Operator):
 	def draw(self, context):
 		pass
 
+class SWG_Create_CMP(bpy.types.Operator):
+	bl_idname = "object.swg_create_cmp"
+	bl_label = "Create a basic CMP hierarchy"
+	bl_description = '''Creates an empty SWG Component Appearance (.cmp) collection hierarchy'''
+
+	def execute(self, context):
+		collection = bpy.data.collections.new("NewCMPName")
+		bpy.context.scene.collection.children.link(collection)
+
+		child = bpy.data.collections.new("Parts")
+		collection.children.link(child)
+
+		child = bpy.data.collections.new("Hardpoints")
+		collection.children.link(child)
+
+		child = bpy.data.collections.new("Floor")
+		collection.children.link(child)
+
+		child = bpy.data.collections.new("Radar")
+		collection.children.link(child)
+
+		child = bpy.data.collections.new("Collision")
+		collection.children.link(child)
+
+		return {'FINISHED'}
+
+	def draw(self, context):
+		pass
+
 class SWG_Add_Distance_CP(bpy.types.Operator):
 	bl_idname = "object.swg_add_distance_cp"
 	bl_label = "Add 'Distance Custom' Property to selection"
-	bl_description = '''Add the 'distance' Custom Property to selected meshes'''
+	bl_description = '''Add the 'distance' Custom Property to selected meshes (or active CMP collection if no meshes are selected)'''
  
 	def execute(self, context):
 		start=50
 		offset=50
-		objs = sorted(context.selected_objects, key=lambda x: x.name)
-		for obj in objs:
-			if obj.type == 'MESH':
+		mesh_objs = sorted([o for o in context.selected_objects if o.type == 'MESH'], key=lambda x: x.name)
+		if mesh_objs:
+			for obj in mesh_objs:
 				obj['distance'] = start
 				start += offset
+		else:
+			col = context.view_layer.active_layer_collection.collection if context.view_layer.active_layer_collection else None
+			if col is not None and support.is_cmp_collection(col):
+				col['distance'] = start
 
 		return {'FINISHED'}
  
@@ -1750,6 +1931,20 @@ class SWGLodMenu(bpy.types.Menu):
 		layout = self.layout
 		layout.operator(SWG_Create_LOD.bl_idname, text=SWG_Create_LOD.bl_label)
 		layout.operator(SWG_Add_Distance_CP.bl_idname, text=SWG_Add_Distance_CP.bl_label)
+		layout.separator()
+		layout.operator(lod_viewer.SWG_OT_lod_show_all.bl_idname, text="Show All LODs")
+		op_prev = layout.operator(lod_viewer.SWG_OT_lod_level_step.bl_idname, text="Previous LOD (-)")
+		op_prev.delta = -1
+		op_next = layout.operator(lod_viewer.SWG_OT_lod_level_step.bl_idname, text="Next LOD (+)")
+		op_next.delta = 1
+
+class SWGCmpMenu(bpy.types.Menu):
+	bl_label = "CMP (component)"
+	bl_idname = "VIEW3D_MT_SWG_cmp_menu"
+
+	def draw(self, context):
+		layout = self.layout
+		layout.operator(SWG_Create_CMP.bl_idname, text=SWG_Create_CMP.bl_label)
 
 class SWGPobMenu(bpy.types.Menu):
 	bl_label = "POB (Portalized Object)"
@@ -1776,6 +1971,7 @@ class SWGMenu(bpy.types.Menu):
 		layout.menu(SWGMgnMenu.bl_idname)
 		layout.menu(SWGMshMenu.bl_idname)
 		layout.menu(SWGLodMenu.bl_idname)
+		layout.menu(SWGCmpMenu.bl_idname)
 		layout.menu(SWGFlrMenu.bl_idname)
 		layout.menu(SWGPobMenu.bl_idname)
 
@@ -1798,6 +1994,10 @@ classes = (
 	LOD_PT_import_option,
 	ExportLOD,
 	LOD_PT_export_option,
+	ImportCMP,
+	CMP_PT_import_option,
+	ExportCMP,
+	CMP_PT_export_option,
 	ImportPOB,
 	POB_PT_import_option,
 	ExportPOB,
@@ -1822,6 +2022,7 @@ classes = (
 	debug_flr.SWG_Visualize_Floor_Pathgraph,
 	debug_flr.SWG_Debug_Portal_Edges,
 	SWG_Create_LOD,
+	SWG_Create_CMP,
 	SWG_Add_Distance_CP,
 	SWG_Create_POB,
 	SWG_Create_POB_Room,
@@ -1838,11 +2039,16 @@ classes = (
 	SWGMshMenu,
 	SWGFlrMenu,
 	SWGLodMenu,
+	SWGCmpMenu,
 	SWGPobMenu,
 	SWGMenu
 )
 
 def register():
+	for cls in lod_viewer.classes:
+		bpy.utils.register_class(cls)
+	bpy.types.Scene.swg_lod_viewer = bpy.props.PointerProperty(type=lod_viewer.SWGLodViewerSettings)
+
 	for cls in classes:
 		bpy.utils.register_class(cls)
 
@@ -1856,6 +2062,12 @@ def unregister():
 	bpy.types.VIEW3D_HT_header.remove(draw_item)
 
 	for cls in classes:
+		bpy.utils.unregister_class(cls)
+
+	lod_viewer.stop_camera_timer()
+	if hasattr(bpy.types.Scene, "swg_lod_viewer"):
+		del bpy.types.Scene.swg_lod_viewer
+	for cls in reversed(lod_viewer.classes):
 		bpy.utils.unregister_class(cls)
 
 if __name__ == "__main__":

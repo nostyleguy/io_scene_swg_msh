@@ -29,6 +29,7 @@ from bpy_extras import node_shader_utils
 from bpy import utils
 
 from . import import_lod
+from . import import_cmp
 from . import import_msh
 from . import import_flr
 from . import swg_types
@@ -62,7 +63,14 @@ def load_new(context,
 		collection.children.link(cell_collection)
 
 		appearance_path = support.find_file(cell.appearance_file, SWG_ROOT)
-		if appearance_path and appearance_path.endswith(".msh"):
+		if appearance_path and appearance_path.lower().endswith(".apt"):
+			apt = swg_types.AptFile(appearance_path)
+			apt.load()
+			appearance_path = apt.get_reference_fullpath(SWG_ROOT)
+			if not appearance_path:
+				print(f"Couldn't find referenced file: {apt.reference}")
+
+		if appearance_path and appearance_path.lower().endswith(".msh"):
 			mesh = import_msh.import_msh(context,
 			appearance_path,
 			parent=cell_collection,
@@ -70,7 +78,7 @@ def load_new(context,
 			remove_duplicate_verts=remove_duplicate_verts,
 			)
 			mesh.name = f'Appearance_{cell.name}'
-		elif appearance_path and appearance_path.endswith(".lod"):
+		elif appearance_path and appearance_path.lower().endswith(".lod"):
 			result = import_lod.load_new(context,
 				appearance_path,
 				parent=cell_collection,
@@ -79,41 +87,27 @@ def load_new(context,
 				do_collision=False,
 				do_floor=False
 				)
-			if result[0] == 'SUCCESS':
+			if isinstance(result, tuple) and result[0] == 'SUCCESS':
 				result[1].name = f'Appearance_{cell.name}'
 			else:
-				print(f"Error. Erro while importing LOD: {appearance_path}")
-				return ('CANCELLED')
-
-		elif appearance_path and appearance_path.endswith(".apt"):
-			apt = swg_types.AptFile(appearance_path)
-			apt.load()
-			referenceFilePath = apt.get_reference_fullpath(SWG_ROOT)
-
-			if referenceFilePath and referenceFilePath.endswith(".msh"):
-				mesh = import_msh.import_msh(context,
-				referenceFilePath,
+				print(f"Error. Error while importing LOD: {appearance_path}")
+				return ('CANCELLED',)
+		elif appearance_path and appearance_path.lower().endswith(".cmp"):
+			result = import_cmp.load_new(context,
+				appearance_path,
 				parent=cell_collection,
 				flip_uv_vertical=flip_uv_vertical,
-				remove_duplicate_verts=False,
+				remove_duplicate_verts=remove_duplicate_verts,
+				do_collision=False,
+				do_floor=False
 				)
-				mesh.name = f'Appearance_{cell.name}'
-			elif referenceFilePath and referenceFilePath.endswith(".lod"):
-				result = import_lod.load_new(context,
-					referenceFilePath,
-					parent=cell_collection,
-					flip_uv_vertical=flip_uv_vertical,
-					remove_duplicate_verts=remove_duplicate_verts,
-					do_collision=False,
-					do_floor=False
-					)
-				if result[0] == 'SUCCESS':
-					result[1].name = f'Appearance_{cell.name}'
-				else:
-					print(f"Error. Error while importing LOD: {appearance_path}")
-					return ('CANCELLED')
+			if isinstance(result, tuple) and result[0] == 'SUCCESS':
+				result[1].name = f'Appearance_{cell.name}'
 			else:
-				print(f"Couldn't find referenced file: {apt.reference}")
+				print(f"Error. Error while importing CMP: {appearance_path}")
+				return ('CANCELLED',)
+		elif cell.appearance_file:
+			print(f"Couldn't find or handle cell appearance file: {cell.appearance_file}")
 
 		# Floor
 		#floor_collection = bpy.data.collections.new(f"Floor_{cell.name}")

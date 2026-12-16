@@ -33,6 +33,7 @@ from . import data_types
 from . import export_flr
 from . import export_msh
 from . import export_lod
+from . import export_cmp
 from . import support
 from . import extents
 
@@ -215,11 +216,22 @@ def export_one(fullpath, extract_dir, collection, specific_cells_to_export, flip
 
 			for child in cellCol.children:
 				if child.name.startswith("Appearance_"):
-					referencePath = f'appearance/lod/{collection.name}_{name}.lod'
-					fullLodPath = f'{root}/{referencePath}'
-					center_by_cell[cell_id] = export_lod.avg_vert_position_in_blender(child)
-					if export_children and (specific_cells_to_export == None or (cellCol in specific_cells_to_export)):
-						result = export_as_lod(child, extract_dir, fullLodPath )
+					if support.is_cmp_collection(child):
+						referencePath = f'appearance/component/{collection.name}_{name}.cmp'
+						fullCmpPath = f'{root}/{referencePath}'
+						center_by_cell[cell_id] = export_cmp.avg_vert_position_in_blender(child)
+						if export_children and (specific_cells_to_export == None or (cellCol in specific_cells_to_export)):
+							result = export_as_cmp(child, extract_dir, fullCmpPath, flip_uv_vertical)
+							if 'FINISHED' not in result:
+								return {'status': 'ERROR', 'message': f"Error exporting CMP appearance for cell {cellCol.name}"}
+					else:
+						referencePath = f'appearance/lod/{collection.name}_{name}.lod'
+						fullLodPath = f'{root}/{referencePath}'
+						center_by_cell[cell_id] = export_lod.avg_vert_position_in_blender(child)
+						if export_children and (specific_cells_to_export == None or (cellCol in specific_cells_to_export)):
+							result = export_as_lod(child, extract_dir, fullLodPath, flip_uv_vertical)
+							if 'FINISHED' not in result:
+								return {'status': 'ERROR', 'message': f"Error exporting LOD appearance for cell {cellCol.name}"}
 				elif child.name.startswith("Collision_"):
 					collision = support.create_extents_from_collection(child)
 					print(f"Cell: {cellCol.name} has collision collection: {child.name}")
@@ -258,7 +270,7 @@ def export_one(fullpath, extract_dir, collection, specific_cells_to_export, flip
 					fullMshPath = f'{root}/{referencePath}'
 					center_by_cell[cell_id] = export_msh.avg_vert_position_in_blender(child)
 					if export_children and (specific_cells_to_export == None or (cellCol in specific_cells_to_export)):
-						result = export_as_msh(child, extract_dir, fullMshPath)
+						result = export_as_msh(child, extract_dir, fullMshPath, flip_uv_vertical)
 				elif child.name.startswith("Floor_"):
 					flrObj = child
 
@@ -399,11 +411,14 @@ def export_one(fullpath, extract_dir, collection, specific_cells_to_export, flip
 	print(f"Successfully wrote: {fullpath} Duration: " + str(datetime.timedelta(seconds=(now-start))))
 	return {'status':'FINISHED'}
 
-def export_as_lod(collection, extract_dir, path):
-	return export_lod.export_one(path, extract_dir, collection, True, True)
+def export_as_lod(collection, extract_dir, path, flip_uv_vertical=True):
+	return export_lod.export_one(path, extract_dir, collection, flip_uv_vertical, True, write_apt=False)
 
-def export_as_msh(child, extract_dir, path):
-	return export_msh.export_one(path, extract_dir, child, True)
+def export_as_cmp(collection, extract_dir, path, flip_uv_vertical=True):
+	return export_cmp.export_one(path, extract_dir, collection, flip_uv_vertical, True, write_apt=False)
+
+def export_as_msh(child, extract_dir, path, flip_uv_vertical=True):
+	return export_msh.export_one(path, extract_dir, child, flip_uv_vertical)
 
 def determine_if_portal_points_into_cell(portalObj, flrObj, testVertindex):
 	poralMesh = portalObj.to_mesh() 

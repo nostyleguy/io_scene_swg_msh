@@ -40,8 +40,8 @@ def load_shared_image(path, root, convert_to_png = False):
 		return None
 
 	out_path = abs_path
-	if convert_to_png:
-		out_path = abs_path.replace(".dds",".png")
+	if convert_to_png and abs_path.lower().endswith(".dds"):
+		out_path = abs_path[:-4] + ".png"
 	
 	image = None
 
@@ -49,33 +49,40 @@ def load_shared_image(path, root, convert_to_png = False):
 	for img in bpy.data.images: 
 		if shortname == img.name:
 			image = img
-			print(f"Found image: shortname at {abs_path}. Already is: {img.name}. Has data? {img.has_data}")
 			break
 
-	if image != None and not image.has_data:
-		if convert_to_png:
-			temp = load_image(abs_path, ".")
-			temp.file_format = "PNG"
-			temp.save_render(out_path)
-			bpy.data.images.remove(temp)
+	if image != None:
+		# Reuse the existing image datablock in-place rather than removing it:
+		# Blender lazy-loads image pixels so image.has_data is False until drawn,
+		# and removing the datablock clears .image to None on all other materials using it.
+		existing_path = bpy.path.abspath(image.filepath) if image.filepath else ""
+		same_file = (
+			image.source == 'FILE'
+			and existing_path != ""
+			and os.path.normcase(os.path.abspath(existing_path)) == os.path.normcase(os.path.abspath(out_path))
+			and os.path.exists(out_path)
+		)
+		if not same_file:
+			if convert_to_png and not os.path.exists(out_path):
+				temp = load_image(abs_path, ".")
+				temp.file_format = "PNG"
+				temp.save_render(out_path)
+				bpy.data.images.remove(temp)
 
-		image.source = 'FILE'
-		image.filepath = out_path
-		image.reload()
+			image.source = 'FILE'
+			image.filepath = out_path
+			image.reload()
 		image.alpha_mode = "CHANNEL_PACKED"
-		if not image.has_data:
-			bpy.data.images.remove(image)
-			image = None
+		return image
 	
-	if image == None:
-		if convert_to_png:
-			temp = load_image(abs_path, ".")
-			temp.file_format = "PNG"
-			temp.save_render(out_path)
-			bpy.data.images.remove(temp)
-		
-		image = load_image(out_path, ".")
-		image.alpha_mode = "CHANNEL_PACKED"
+	if convert_to_png and not os.path.exists(out_path):
+		temp = load_image(abs_path, ".")
+		temp.file_format = "PNG"
+		temp.save_render(out_path)
+		bpy.data.images.remove(temp)
+	
+	image = load_image(out_path, ".")
+	image.alpha_mode = "CHANNEL_PACKED"
 	
 	return image
 
@@ -1088,12 +1095,92 @@ def create_hardpoint_obj(name, m, *, parent = None, collection = None):
 
 	return hpntadded
 
-def hardpoint_from_obj(ob):   
+def hardpoint_from_obj(ob, parent_transform_obj=None):   
 	clean_name = ob.name.split('.')[0]
 	m = ob.matrix_world
+	if parent_transform_obj is not None:
+		m = parent_transform_obj.matrix_world.inverted() @ m
 	return [
 		m[0][0], m[0][2], m[0][1], m[0][3],
 		m[2][0], m[2][2], m[2][1], m[2][3],
 		m[1][0], m[1][2], m[1][1], m[1][3],
 		clean_name
 	]
+
+def swg_transform_to_blender_matrix(m):
+	"""Convert a 12-float row-major SWG 3x4 transform into a Blender 4x4 Matrix (swapping Y and Z)."""
+	return Matrix((
+		(m[0], m[2], m[1], m[3]),
+		(m[8], m[10], m[9], m[11]),
+		(m[4], m[6], m[5], m[7]),
+		(0.0, 0.0, 0.0, 1.0),
+	))
+
+def blender_matrix_to_swg_transform(mat):
+	"""Convert a Blender 4x4 Matrix into a 12-float row-major SWG 3x4 transform (swapping Y and Z)."""
+	return [
+		mat[0][0], mat[0][2], mat[0][1], mat[0][3],
+		mat[2][0], mat[2][2], mat[2][1], mat[2][3],
+		mat[1][0], mat[1][2], mat[1][1], mat[1][3],
+	]
+
+def is_identity_swg_transform(m, tol=1e-5):
+	identity = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+	return all(abs(m[i] - identity[i]) <= tol for i in range(12))
+
+def transform_box_extents(box, swg_transform):
+	"""Return a new BoxExtents obtained by transforming all 8 corners of `box` by a 12-float SWG 3x4 transform."""
+	if box is None or not isinstance(box, extents.BoxExtents):
+		return None
+	if is_identity_swg_transform(swg_transform):
+		return extents.BoxExtents(list(box.min), list(box.max))
+	m = swg_transform
+	xs = (box.min[0], box.max[0])
+	ys = (box.min[1], box.max[1])
+	zs = (box.min[2], box.max[2])
+	min_pt = [float('inf'), float('inf'), float('inf')]
+	max_pt = [float('-inf'), float('-inf'), float('-inf')]
+	for x in xs:
+		for y in ys:
+			for z in zs:
+				tx = m[0] * x + m[1] * y + m[2] * z + m[3]
+				ty = m[4] * x + m[5] * y + m[6] * z + m[7]
+				tz = m[8] * x + m[9] * y + m[10] * z + m[11]
+				if tx < min_pt[0]: min_pt[0] = tx
+				if ty < min_pt[1]: min_pt[1] = ty
+				if tz < min_pt[2]: min_pt[2] = tz
+				if tx > max_pt[0]: max_pt[0] = tx
+				if ty > max_pt[1]: max_pt[1] = ty
+				if tz > max_pt[2]: max_pt[2] = tz
+	return extents.BoxExtents(min_pt, max_pt)
+
+def is_lod_collection(collection):
+	return any(child.name.startswith("LODs") for child in collection.children)
+
+def is_cmp_collection(collection):
+	return any(child.name.startswith("Parts") for child in collection.children)
+
+def get_part_transform_obj(collection):
+	for obj in collection.objects:
+		if obj.type == 'EMPTY' and obj.get('part_transform'):
+			return obj
+	return None
+
+def apply_part_transform_to_collection(collection, part_matrix):
+	"""Create a Transform empty in `collection` and parent its top-level objects to it."""
+	t_obj = bpy.data.objects.new(name=f"Transform_{collection.name}", object_data=None)
+	t_obj.empty_display_type = 'PLAIN_AXES'
+	t_obj['part_transform'] = True
+	t_obj.matrix_world = part_matrix
+	collection.objects.link(t_obj)
+
+	for ob in list(collection.all_objects):
+		if ob == t_obj or ob.parent is not None:
+			continue
+		local_mat = ob.matrix_world.copy()
+		ob.parent = t_obj
+		ob.matrix_parent_inverse = Matrix.Identity(4)
+		ob.matrix_basis = local_mat
+
+	bpy.context.view_layer.update()
+	return t_obj

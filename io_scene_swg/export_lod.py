@@ -55,12 +55,14 @@ def save(context, filepath, *, flip_uv_vertical=False, export_children=True):
         dirname = os.path.dirname(filepath)
         fullpath = os.path.join(dirname, collection.name+".lod")
         extract_dir=context.preferences.addons[__package__].preferences.swg_root
-        return export_one(fullpath, extract_dir, collection, flip_uv_vertical, export_children)
+        return export_one(fullpath, extract_dir, collection, flip_uv_vertical, export_children, write_apt=True)
     else:
         return {'CANCELLED'}
 
-def export_one(fullpath, extract_dir, collection, flip_uv_vertical, export_children):
-    lodName = os.path.basename(fullpath).replace('.lod','')
+def export_one(fullpath, extract_dir, collection, flip_uv_vertical, export_children, write_apt=True):
+    from . import export_cmp
+
+    lodName = os.path.splitext(os.path.basename(fullpath))[0]
     print(f"LOD Name: {lodName}")
 
     appearanceDirname = os.path.dirname(os.path.dirname(fullpath))
@@ -91,62 +93,88 @@ def export_one(fullpath, extract_dir, collection, flip_uv_vertical, export_child
         print("Error. No 'LODs' collection. Aborting!")
         return {'CANCELLED'}
 
-    total_extents = None
-    for obj in meshCol.all_objects:
-        # skip nested objects. We only want ones that are directly under the collection, which won't have a parent.
-        if obj.parent:
-            continue
-        print(f"Getting extents for: {obj.name}")
-        obj_extents = export_msh.get_extents(obj)
-        if total_extents == None:
-            total_extents = obj_extents
-        else:
-            print(f'Expanding with extents from {obj.name} {obj_extents.min} to {obj_extents.max}')
-            total_extents.expand(obj_extents)
-
+    total_extents = get_extents(collection)
     if total_extents != None:
         lodFile.extents = total_extents
     else:
         lodFile.extents = extents.NullExtents()
         print(f"Error! Computed NO extents for LOD. Was there no geometry??")
 
-    min_distances=[]
+    lod_items = []
     for child in meshCol.objects:
+        if child.type != 'MESH':
+            continue
         if not 'distance' in child:
             print(f"Error. LOD Child: {child.name} doesn't have 'distance' CustomProperty. Please set it!")
             return {'CANCELLED'}
-        min_distances.append((child, child['distance']))
+        lod_items.append(('MSH', child, child['distance']))
 
-    sorted_min_distances = sorted(min_distances, key=lambda x: x[1])
+    for child_col in meshCol.children:
+        if support.is_cmp_collection(child_col):
+            if not 'distance' in child_col:
+                print(f"Error. LOD Child CMP: {child_col.name} doesn't have 'distance' CustomProperty. Please set it!")
+                return {'CANCELLED'}
+            lod_items.append(('CMP', child_col, child_col['distance']))
+        elif support.is_lod_collection(child_col):
+            if not 'distance' in child_col:
+                print(f"Error. LOD Child LOD: {child_col.name} doesn't have 'distance' CustomProperty. Please set it!")
+                return {'CANCELLED'}
+            lod_items.append(('LOD', child_col, child_col['distance']))
+        else:
+            print(f"Warning: Skipping unhandled child collection in LODs: {child_col.name}")
+
+    sorted_lod_items = sorted(lod_items, key=lambda x: x[2])
     
-    last_min=0
-    current_lod_index=0
-    for item in sorted_min_distances:
-        obj=item[0]
-        dist=item[1]
-        reference = f'mesh/{lodName}_l{current_lod_index}.msh'
-        mshPath = f'{appearanceDirname}/{reference}'
-        print(f"Should export {reference} with distance: {last_min} - {dist}")
-        lodFile.lods[current_lod_index] = [last_min, dist, reference]
+    last_min = 0
+    current_lod_index = 0
+    for kind, item, dist in sorted_lod_items:
+        if kind == 'MSH':
+            reference = f'mesh/{lodName}_l{current_lod_index}.msh'
+            mshPath = os.path.join(appearanceDirname, reference)
+            print(f"Should export {reference} with distance: {last_min} - {dist}")
+            lodFile.lods[current_lod_index] = [last_min, dist, reference]
+            if export_children:
+                os.makedirs(os.path.dirname(mshPath), exist_ok=True)
+                print(f"Exporting msh {item.name} to {mshPath}")
+                res = export_msh.export_one(mshPath, extract_dir, item, flip_uv_vertical)
+                if 'FINISHED' not in res:
+                    return {'CANCELLED'}
+        elif kind == 'CMP':
+            reference = f'component/{lodName}_l{current_lod_index}.cmp'
+            cmpPath = os.path.join(appearanceDirname, reference)
+            print(f"Should export {reference} with distance: {last_min} - {dist}")
+            lodFile.lods[current_lod_index] = [last_min, dist, reference]
+            if export_children:
+                os.makedirs(os.path.dirname(cmpPath), exist_ok=True)
+                print(f"Exporting cmp {item.name} to {cmpPath}")
+                res = export_cmp.export_one(cmpPath, extract_dir, item, flip_uv_vertical, export_children, write_apt=False)
+                if 'FINISHED' not in res:
+                    return {'CANCELLED'}
+        elif kind == 'LOD':
+            reference = f'lod/{lodName}_l{current_lod_index}.lod'
+            nestedLodPath = os.path.join(appearanceDirname, reference)
+            print(f"Should export {reference} with distance: {last_min} - {dist}")
+            lodFile.lods[current_lod_index] = [last_min, dist, reference]
+            if export_children:
+                os.makedirs(os.path.dirname(nestedLodPath), exist_ok=True)
+                print(f"Exporting nested lod {item.name} to {nestedLodPath}")
+                res = export_one(nestedLodPath, extract_dir, item, flip_uv_vertical, export_children, write_apt=False)
+                if 'FINISHED' not in res:
+                    return {'CANCELLED'}
+
         last_min = dist
         current_lod_index += 1
-    
-        if export_children:            
-            if not os.path.exists(os.path.dirname(mshPath)):
-                os.makedirs(os.path.dirname(mshPath))
-            print(f"Exporting msh {obj.name} to {mshPath}")
-            export_msh.export_one(mshPath, extract_dir, obj, flip_uv_vertical)
 
     if collisionCol:
         lodFile.collision = support.create_extents_from_collection(collisionCol)
     else:
         lodFile.collision = extents.NullExtents()
         
-    
+    parent_transform_obj = support.get_part_transform_obj(collection)
     if hardpointsCol:
         for ob in hardpointsCol.all_objects:
             if ob.type == 'EMPTY' and ob.empty_display_type == "ARROWS":
-                lodFile.hardpoints.append(support.hardpoint_from_obj(ob))
+                lodFile.hardpoints.append(support.hardpoint_from_obj(ob, parent_transform_obj))
 
     if floorCol != None and len(floorCol.all_objects) > 0:
         if len(floorCol.all_objects) > 1:
@@ -182,20 +210,25 @@ def export_one(fullpath, extract_dir, collection, flip_uv_vertical, export_child
         print(f"Warning! No 'Radar/Test/Write' collection. Won't have any of those.")
 
     print(f"Assembling final IFF ... ")
+    os.makedirs(os.path.dirname(fullpath) or '.', exist_ok=True)
     lodFile.write(fullpath)
     now = time.time()
     print(f"Successfully wrote: {fullpath} Duration: " + str(datetime.timedelta(seconds=(now-start))))
     
-    apt = swg_types.AptFile(f"{appearanceDirname}/{lodName}.apt", f"appearance/lod/{lodName}.lod")
-    apt.write()
+    if write_apt:
+        apt = swg_types.AptFile(f"{appearanceDirname}/{lodName}.apt", f"appearance/lod/{lodName}.lod")
+        apt.write()
 
     return {'FINISHED'}
 
 def get_extents(collection):
+    from . import export_cmp
 
+    meshCol = None
     for child in collection.children:
         if child.name.startswith("LODs"):
             meshCol = child
+            break
 
     if meshCol == None:
         print("Error. No 'LODs' collection. Aborting!")
@@ -203,29 +236,66 @@ def get_extents(collection):
 
     total_extents = None
     for obj in meshCol.objects:
+        if obj.type != 'MESH':
+            continue
         print(f"Getting extents for: {obj.name}")
         obj_extents = export_msh.get_extents(obj)
+        if obj_extents is None:
+            continue
         if total_extents == None:
             total_extents = obj_extents
         else:
             print(f'Expanding with extents from {obj.name} {obj_extents.min} to {obj_extents.max}')
             total_extents.expand(obj_extents)
 
+    for child_col in meshCol.children:
+        child_extents = None
+        if support.is_cmp_collection(child_col):
+            child_extents = export_cmp.get_extents(child_col)
+        elif support.is_lod_collection(child_col):
+            child_extents = get_extents(child_col)
+        if child_extents is None:
+            continue
+        if total_extents == None:
+            total_extents = child_extents
+        else:
+            total_extents.expand(child_extents)
+
     return total_extents
 
 def avg_vert_position_in_blender(collection):
+    from . import export_cmp
+
+    meshCol = None
     for child in collection.children:
         if child.name.startswith("LODs"):
             meshCol = child
+            break
 
     if meshCol == None:
         print("Error. No 'LODs' collection. Aborting!")
         return None
 
-    if len(meshCol.objects) > 0:
-        sum = export_msh.avg_vert_position_in_blender(meshCol.objects[0])
-        for obj in meshCol.objects[1:0]:
-            sum += export_msh.avg_vert_position_in_blender(obj)
-        return sum / len(meshCol.objects)
+    positions = []
+    for obj in meshCol.objects:
+        if obj.type == 'MESH':
+            pos = export_msh.avg_vert_position_in_blender(obj)
+            if pos is not None:
+                positions.append(pos)
+
+    for child_col in meshCol.children:
+        pos = None
+        if support.is_cmp_collection(child_col):
+            pos = export_cmp.avg_vert_position_in_blender(child_col)
+        elif support.is_lod_collection(child_col):
+            pos = avg_vert_position_in_blender(child_col)
+        if pos is not None:
+            positions.append(pos)
+
+    if len(positions) > 0:
+        total = Vector((0.0, 0.0, 0.0))
+        for p in positions:
+            total += p
+        return total / len(positions)
     else:
         return None

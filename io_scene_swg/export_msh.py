@@ -285,6 +285,9 @@ def get_extents(obj, me=None):
 	if clear_mesh:
 		obj.to_mesh_clear()
 
+	if extreme_l_x is None:
+		return None
+
 	return extents.BoxExtents([extreme_l_x, extreme_l_y, extreme_l_z],[extreme_g_x, extreme_g_y, extreme_g_z])
 
 def avg_vert_position_in_blender(obj):

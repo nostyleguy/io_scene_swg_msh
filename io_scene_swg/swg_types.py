@@ -902,6 +902,191 @@ class LodFile(object):
 		
 		iff.write(fullpath)	
 
+class CmpPart(object):
+	__slots__ = ('filename', 'transform')
+	def __init__(self, filename, transform=None):
+		self.filename = filename
+		self.transform = transform if transform is not None else [
+			1.0, 0.0, 0.0, 0.0,
+			0.0, 1.0, 0.0, 0.0,
+			0.0, 0.0, 1.0, 0.0
+		]
+
+	def __str__(self):
+		return f'CmpPart({self.filename})'
+
+	def __repr__(self):
+		return self.__str__()
+
+class CmpFile(object):
+	__slots__ = ('path', 'extents', 'collision', 'hardpoints', 'floor', 'radar', 'parts')
+	def __init__(self, path):
+		self.path = path
+		self.extents = None
+		self.collision = None
+		self.hardpoints = []
+		self.floor = None
+		self.radar = None
+		self.parts = []
+
+	def __str__(self):
+		return f'Path: {self.path}, Hpts: {len(self.hardpoints)}, Parts: {len(self.parts)}'
+
+	def __repr__(self):
+		return self.__str__()
+
+	def load(self, path=None):
+		if path is None:
+			path = self.path
+		iff = nsg_iff.IFF(filename=path)
+
+		top = iff.getCurrentName()
+		if top != "CMPA":
+			print(f"Not a CMP file. First form: {top} should be CMPA!")
+			return False
+		iff.enterForm("CMPA")
+
+		cmpa_version = iff.getCurrentName()
+		if cmpa_version not in ["0003", "0004", "0005"]:
+			print(f'Unsupported CMPA version: {cmpa_version}')
+			return False
+		iff.enterForm(cmpa_version)
+
+		iff.enterForm("APPR")
+		appr_version = iff.getCurrentName()
+		if appr_version not in ["0003"]:
+			print(f'Unsupported APPR version in CMP: {appr_version}')
+			return False
+		iff.enterForm(appr_version)
+
+		self.extents = extents.Extents.create(iff)
+		self.collision = extents.Extents.create(iff)
+
+		if not iff.atEndOfForm() and iff.getCurrentName() == "HPTS":
+			iff.enterForm("HPTS", True, False)
+			while not iff.atEndOfForm():
+				iff.enterChunk("HPNT", True)
+				rotXx = iff.read_float()
+				rotXy = iff.read_float()
+				rotXz = iff.read_float()
+				posX = iff.read_float()
+				rotYx = iff.read_float()
+				rotYy = iff.read_float()
+				rotYz = iff.read_float()
+				posY = iff.read_float()
+				rotZx = iff.read_float()
+				rotZy = iff.read_float()
+				rotZz = iff.read_float()
+				posZ = iff.read_float()
+				hpntName = iff.read_string()
+				self.hardpoints.append([rotXx, rotXy, rotXz, -posX, rotYx, rotYy, rotYz, posY, rotZx, rotZy, rotZz, posZ, hpntName])
+				iff.exitChunk("HPNT")
+			iff.exitForm("HPTS")
+
+		if not iff.atEndOfForm() and iff.getCurrentName() == "FLOR":
+			if iff.enterForm("FLOR", True):
+				if iff.enterChunk("DATA", True):
+					if iff.read_bool8() == True:
+						self.floor = iff.read_string()
+					iff.exitChunk("DATA")
+				iff.exitForm("FLOR")
+
+		iff.exitForm() # APPR version
+		iff.exitForm() # APPR
+
+		if not iff.atEndOfForm() and iff.getCurrentName() == "RADR":
+			iff.enterForm("RADR")
+			iff.enterChunk("INFO")
+			has_radar = (iff.read_int32() != 0)
+			iff.exitChunk("INFO")
+			if has_radar:
+				idtl = IndexedTriangleList()
+				idtl.load(iff)
+				self.radar = idtl
+			iff.exitForm("RADR")
+
+		while not iff.atEndOfForm():
+			if iff.isCurrentChunk() and iff.getCurrentName() == "PART":
+				iff.enterChunk("PART")
+				part_filename = iff.read_string()
+				transform = [iff.read_float() for _ in range(12)]
+				self.parts.append(CmpPart(part_filename, transform))
+				iff.exitChunk("PART")
+			elif iff.isCurrentForm():
+				fn = iff.getCurrentName()
+				print(f"Skipping unhandled FORM in CMPA: {fn}")
+				iff.enterForm(fn)
+				iff.exitForm(fn)
+			else:
+				cn = iff.getCurrentName()
+				print(f"Skipping unhandled CHUNK in CMPA: {cn}")
+				iff.enterChunk(cn)
+				iff.exitChunk(cn)
+
+		iff.exitForm(cmpa_version)
+		iff.exitForm("CMPA")
+		return True
+
+	def write(self, fullpath):
+		iff = nsg_iff.IFF(initial_size=512000)
+		iff.insertForm("CMPA")
+		iff.insertForm("0005")
+
+		iff.insertForm("APPR")
+		iff.insertForm("0003")
+
+		extents.Extents.write(self.extents, iff)
+		extents.Extents.write(self.collision, iff)
+
+		iff.insertForm("HPTS")
+		if len(self.hardpoints) > 0:
+			for hpnt in self.hardpoints:
+				iff.insertChunk("HPNT")
+				iff.insertFloat(hpnt[0])
+				iff.insertFloat(hpnt[1])
+				iff.insertFloat(hpnt[2])
+				iff.insertFloat(hpnt[3]) # x pos
+				iff.insertFloat(hpnt[4])
+				iff.insertFloat(hpnt[5])
+				iff.insertFloat(hpnt[6])
+				iff.insertFloat(hpnt[7]) # y pos
+				iff.insertFloat(hpnt[8])
+				iff.insertFloat(hpnt[9])
+				iff.insertFloat(hpnt[10])
+				iff.insertFloat(hpnt[11]) # z pos
+				iff.insertChunkString(hpnt[12]) # hpnt name
+				iff.exitChunk("HPNT")
+		iff.exitForm()
+
+		iff.insertForm("FLOR")
+		iff.insertChunk("DATA")
+		iff.insert_bool(self.floor != None)
+		if self.floor != None:
+			iff.insertChunkString(self.floor)
+		iff.exitChunk("DATA")
+		iff.exitForm("FLOR")
+
+		iff.exitForm("0003")
+		iff.exitForm("APPR")
+
+		iff.insertForm("RADR")
+		iff.insertChunk("INFO")
+		iff.insert_int32(1 if self.radar != None else 0)
+		iff.exitChunk("INFO")
+		if self.radar != None:
+			self.radar.write(iff)
+		iff.exitForm("RADR")
+
+		for part in self.parts:
+			iff.insertChunk("PART")
+			iff.insertChunkString(part.filename)
+			iff.insertChunkData(struct.pack('<12f', *part.transform))
+			iff.exitChunk("PART")
+
+		iff.exitForm("0005")
+		iff.exitForm("CMPA")
+		iff.write(fullpath)
+
 class IndexedTriangleList(object):
 	__slots__ = ('verts', 'indexes')
 	def __init__(self):
